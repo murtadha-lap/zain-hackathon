@@ -31,7 +31,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 ```text
  Browser ──► Next.js frontend (shadcn/ui)  ──/api rewrite──►  FastAPI backend  ──►  PostgreSQL
              agent / team workspace                           │  SQLModel + Pydantic
-             admin console (workflow dashboard)               │  pipeline: model → checks → route/escalate
+             admin console                                    │  pipeline: model → checks → route/escalate
  Telegram bot ──► long polling inside the backend ───────────►│  (customers write here)
                                                               ▼
                                                    model providers (one per row in Admin → Models)
@@ -58,7 +58,7 @@ Customers do not sign in. They write to the Telegram bot and get the approved re
 | --- | --- | --- |
 | Agent | `/app/inbox` | **Review queue** of tickets the model was not sure about, filterable by reason (low confidence, two problems, instruction in text, ungrounded field, …). Correct labels, route to a team, or answer. |
 | Team member | `/app/team` | Their team's queue (Transfers, Accounts, Cards, Payments, Agent network, Security, General support). Edit the draft and approve, or send the ticket back to agents. |
-| Admin | `/app/admin` | Dashboard with the **whole workflow** (Telegram → AI triage → team or agent → answered, click a step to open its tickets), KPIs, daily volume, categories, confidence histogram), batches (run or upload, with evaluation against gold labels), models, users, teams and routing, threshold and settings, exports. |
+| Admin | `/app/admin` | Dashboard (KPIs, daily volume, categories, confidence histogram), batches (run or upload, with evaluation against gold labels), models, users, teams and routing, threshold and settings, exports. |
 
 The **ticket workspace** (`/app/tickets/{id}`) is the main screen for agents and teams:
 
@@ -70,6 +70,17 @@ The **ticket workspace** (`/app/tickets/{id}`) is the main screen for agents and
 Ctrl+K opens a command menu (jump to a page or a ticket number); light and dark themes are supported.
 
 ## How one ticket flows
+
+```text
+ 1 · Request            2 · AI triage                 3 · People decide                  4 · Done
+ ───────────            ─────────────                 ─────────────────                  ────────
+ Customer writes  ──►   Model reads it, code    ──┬─► AI sure   → team queue:     ──┬─►  Answered: reply sent
+ to the Telegram        checks the proposal       │   team edits & approves         │    to the Telegram chat
+ bot                    (new / processing)        │                                 │
+                                                  └─► AI unsure → agent review: ────┤
+                                                      agent fixes labels, picks     │
+                                                      the team or answers           └─►  Closed: no reply needed
+```
 
 1. A customer writes to the Telegram bot (or an admin uploads a batch). The backend calls the default model with JSON-schema constrained output (`category` first).
 2. **Confidence** = probability of the category tokens from the model's logprobs, not a number the model reports about itself. The threshold is calibrated on the validation split.
@@ -232,7 +243,7 @@ From the design brief, MVP on 8 November:
 
 - [x] Synthetic dataset with planted edge cases, test split locked
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
-- [x] Review screen, team queues, Telegram bot intake, admin console with workflow view
+- [x] Review screen, team queues, Telegram bot intake, admin console
 - [ ] Interview 2–3 support agents; confirm categories, teams and priority rules
 - [ ] Prompt-only baseline numbers for Qwen3.5-4B on the test split
 - [ ] LoRA fine-tune; calibrate the threshold on validation

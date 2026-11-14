@@ -176,17 +176,7 @@ Overview = {
   median_resolution_s: number | null,
   daily: { date: string, created: number, resolved: number, escalated: number }[],  // last 14 days
   confidence_histogram: { bucket: string, count: number }[],  // "0.0-0.1" ... "0.9-1.0"
-  recent_batches: Batch[],  // last 5
-  workflow: {               // live tickets only (is_synthetic = false)
-    received: number,       // all live tickets (from the Telegram bot)
-    waiting_for_ai: number, // status new | processing
-    ai_routed: number,      // latest triage decision = routed (AI sure -> team)
-    ai_escalated: number,   // latest triage decision = escalated (AI unsure -> agent)
-    with_agents: number,    // status escalated
-    with_teams: number,     // status routed
-    answered: number,       // status resolved
-    closed: number          // status closed
-  }
+  recent_batches: Batch[]   // last 5
 }
 ```
 

@@ -17,7 +17,7 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 | Customer (no login) | Writes to the Telegram bot, gets the approved reply in the chat |
 | Agent | Reviews tickets the model was unsure about |
 | Team member | Edits and approves replies for their team |
-| Admin | Sees the whole workflow on the dashboard; batches, models, users, routing, settings (incl. Telegram bot), exports |
+| Admin | Dashboard, batches, models, users, routing, settings (incl. Telegram bot), exports |
 
 ## Dataset and training
 

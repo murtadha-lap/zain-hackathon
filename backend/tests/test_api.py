@@ -110,9 +110,6 @@ def test_telegram_to_resolution_flow(client, login):
     assert admin.get(f"/api/tickets/{tid}").json()["triage"]["raw_output"]
     ov = admin.get("/api/stats/overview").json()
     assert ov["tickets_total"] == 2 and len(ov["daily"]) == 14 and len(ov["confidence_histogram"]) == 10
-    wf = ov["workflow"]
-    assert wf["received"] == 2 and wf["answered"] == 1 and wf["ai_routed"] + wf["ai_escalated"] == 2
-    assert wf["with_teams"] + wf["with_agents"] == 1 and wf["waiting_for_ai"] == 0
     me = team.get("/api/stats/me").json()
     assert me["resolved_today"] == 1
 

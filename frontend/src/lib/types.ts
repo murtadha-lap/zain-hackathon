@@ -302,18 +302,6 @@ export interface Overview {
   daily: { date: string; created: number; resolved: number; escalated: number }[]
   confidence_histogram: { bucket: string; count: number }[]
   recent_batches: Batch[]
-  workflow: Workflow
-}
-
-export interface Workflow {
-  received: number
-  waiting_for_ai: number
-  ai_routed: number
-  ai_escalated: number
-  with_agents: number
-  with_teams: number
-  answered: number
-  closed: number
 }
 
 export interface MyStats {

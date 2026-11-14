@@ -560,18 +560,6 @@ class HistogramBucket(APIModel):
     count: int
 
 
-class WorkflowOut(APIModel):
-    """Live tickets (not synthetic) at each step: Telegram -> AI triage -> team or agent -> answered."""
-    received: int
-    waiting_for_ai: int
-    ai_routed: int
-    ai_escalated: int
-    with_agents: int
-    with_teams: int
-    answered: int
-    closed: int
-
-
 class OverviewOut(APIModel):
     tickets_total: int
     by_status: dict[str, int]
@@ -586,7 +574,6 @@ class OverviewOut(APIModel):
     daily: list[DailyPoint]
     confidence_histogram: list[HistogramBucket]
     recent_batches: list[BatchOut]
-    workflow: WorkflowOut
 
 
 class MyStatsOut(APIModel):
