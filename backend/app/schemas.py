@@ -230,6 +230,19 @@ class RoutingRuleIO(APIModel):
 
 # --------------------------------------------------------------------------- models
 
+API_KEY_MAX_LENGTH = 1024
+
+
+def _clean_api_key(v: str | None) -> str | None:
+    """Trimmed (a pasted key often ends in a newline); empty means no key. Keys are printable ASCII."""
+    if v is None or not v.strip():
+        return None
+    v = v.strip()
+    if not all("!" <= c <= "~" for c in v):
+        raise ValueError("An API key is one line of printable characters without spaces")
+    return v
+
+
 class ModelConfigOut(APIModel):
     id: int
     name: str
@@ -237,7 +250,9 @@ class ModelConfigOut(APIModel):
     model_id: str
     base_url: str | None
     api_key_env: str | None
-    has_api_key: bool
+    has_api_key: bool                   # the model has a usable key: saved in Admin → Models, or in the environment
+    api_key_source: Literal["stored", "env"] | None
+    api_key_hint: str | None            # last 4 characters of a saved key; the key itself is never returned
     is_cloud: bool
     supports_logprobs: bool
     temperature: float | None
@@ -265,6 +280,7 @@ class ModelConfigCreate(BaseModel):
     model_id: str = Field(min_length=1, max_length=255)
     base_url: str | None = None
     api_key_env: str | None = None
+    api_key: str | None = Field(default=None, max_length=API_KEY_MAX_LENGTH)  # stored encrypted, never returned
     supports_logprobs: bool = False
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int = Field(default=1024, ge=16, le=32000)
@@ -276,6 +292,8 @@ class ModelConfigCreate(BaseModel):
     price_out_per_mtok: float | None = Field(default=None, ge=0, le=1000)
     notes: str = ""
 
+    _api_key = field_validator("api_key")(_clean_api_key)
+
 
 class ModelConfigUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
@@ -285,6 +303,7 @@ class ModelConfigUpdate(BaseModel):
     model_id: str | None = Field(default=None, min_length=1, max_length=255)
     base_url: str | None = None
     api_key_env: str | None = None
+    api_key: str | None = Field(default=None, max_length=API_KEY_MAX_LENGTH)  # left out: keep; null or "": remove
     supports_logprobs: bool | None = None
     temperature: float | None = Field(default=None, ge=0, le=2)
     max_tokens: int | None = Field(default=None, ge=16, le=32000)
@@ -295,6 +314,8 @@ class ModelConfigUpdate(BaseModel):
     price_in_per_mtok: float | None = Field(default=None, ge=0, le=1000)
     price_out_per_mtok: float | None = Field(default=None, ge=0, le=1000)
     notes: str | None = None
+
+    _api_key = field_validator("api_key")(_clean_api_key)
 
 
 class LiveOrderIn(BaseModel):

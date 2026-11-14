@@ -21,10 +21,14 @@ certifi==2026.10.23
     # via
     #   httpcore
     #   httpx
+cffi==2.1.1 ; platform_python_implementation != 'PyPy'
+    # via cryptography
 click==8.5.1
     # via uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via tqdm
+cryptography==50.0.2
+    # via -r requirements.txt
 distro==1.9.0
     # via openai
 docstring-parser==0.18.0
@@ -69,6 +73,8 @@ psycopg==3.3.9
     # via -r requirements.txt
 psycopg-binary==3.3.9 ; implementation_name != 'pypy'
     # via psycopg
+pycparser==3.12 ; implementation_name != 'PyPy' and platform_python_implementation != 'PyPy'
+    # via cffi
 pydantic==2.14.3
     # via
     #   -r requirements.txt

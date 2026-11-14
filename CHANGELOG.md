@@ -3,6 +3,19 @@
 Release notes, newest first. The release workflow copies the section of a version into its GitHub
 release, so write it for the people who deploy the app.
 
+## [Unreleased]
+
+### Models
+
+- **API keys are typed in the app.** Paste a model's key into the form in **Admin → Models** instead of
+  setting an environment variable. The key is stored encrypted (with a key derived from `JWT_SECRET`),
+  is never sent back to the browser (the card shows its last 4 characters), and can be replaced or
+  removed when editing the model.
+- **Keys already in the environment keep working**: a model with no saved key still reads
+  `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, … as before. Nothing to change on upgrade.
+- **Changing `JWT_SECRET` makes saved keys unreadable.** The model then shows *Key missing*; enter the
+  key again.
+
 ## [1.0.0] - 2026-11-14
 
 First packaged release: the app ships as one Docker image, published to GitHub Packages.

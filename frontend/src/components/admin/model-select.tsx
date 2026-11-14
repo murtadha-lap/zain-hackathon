@@ -17,6 +17,11 @@ export function ProviderIcon({ provider, className }: { provider: Provider; clas
 }
 
 /** Model choice that starts on the first model of the live order until the user picks one. */
+/** Cloud APIs refuse calls without a key; a local vLLM server needs one only when started with --api-key. */
+export function needsKey(m: Pick<ModelConfig, "is_cloud" | "api_key_env">) {
+  return m.is_cloud || m.api_key_env !== null
+}
+
 export function useModelChoice() {
   const { data: models, isLoading } = useModels()
   const [picked, setPicked] = useState<number | null>(null)
@@ -99,12 +104,16 @@ export function ModelWarning({ model, liveTickets }: { model: ModelConfig | null
       )
     }
   }
-  if (model.api_key_env && !model.has_api_key) {
+  if (needsKey(model) && !model.has_api_key) {
     notes.push(
       <span key="key" className="inline-flex items-start gap-1">
         <KeyRound className="mt-0.5 size-3.5 shrink-0" />
         <span>
-          <code className="font-mono">{model.api_key_env}</code> is not set on the server, so calls to this model will fail.
+          This model has no API key, so calls to it will fail. Add the key in{" "}
+          <Link href="/app/admin/models" className="text-foreground underline underline-offset-2">
+            Admin → Models
+          </Link>
+          .
         </span>
       </span>,
     )

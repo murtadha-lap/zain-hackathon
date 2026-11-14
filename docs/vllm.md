@@ -34,7 +34,7 @@ vllm serve Qwen/Qwen3.5-4B \
 * `--max-logprobs 20`: the upper limit a request may ask for. The backend asks for 5.
 * `--logprobs-mode processed_logprobs`: return the logprobs **after** processing, which includes the JSON-schema constraint. The pipeline should measure exactly this: "given that the output must be one of the 9 category values, how sure is the model about this one?" The default is raw logprobs, taken before the grammar mask. Raw logprobs spread probability mass over tokens the grammar would never allow, so they underestimate confidence and make the threshold harder to calibrate. Pick the threshold on the validation split **with the same mode you use in production**.
 
-If you start the server with `--api-key SECRET`, set the env var for the backend (for example `VLLM_API_KEY=SECRET`) and put that var's **name** in the model's `api_key_env` field. Without a key, the backend sends `EMPTY`.
+If you start the server with `--api-key SECRET`, paste `SECRET` into the model's **API key** field in Admin → Models. Without a key, the backend sends `EMPTY`.
 
 ## 3. Several models / adapters
 
@@ -100,6 +100,6 @@ Go to Admin, then Models, then Add model:
 | supports_logprobs | **on** (otherwise confidence is null) |
 | temperature | 0 |
 | max_tokens | 1024 |
-| api_key_env | empty, or the env var name if the server uses `--api-key` |
+| API key | empty, or the value given to `--api-key` |
 
 The seed already creates both vLLM rows, enabled and in the live order (LoRA first, base second). Press **Test** on one. That calls `POST /api/models/{id}/test`, which runs the full pipeline on a sample ticket without saving it and shows the category, confidence, checks and draft. Once the test passes, set its place in **Live order** (new Telegram tickets try model 1 first and fall back to the next only when one fails), pick it in the ticket re-triage menu, or run a batch with it. To compare the LoRA with the base model, run a batch once per model: each runs over the test split and reports accuracy, macro F1, field exact match, escalation agreement, auto-routed accuracy, escalation recall and latency (local models cost nothing).

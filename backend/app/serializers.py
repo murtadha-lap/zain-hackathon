@@ -1,12 +1,11 @@
 """Table rows -> API dicts (shapes from docs/api-contract.md)."""
 from __future__ import annotations
 
-import os
-
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from .enums import CLOUD_PROVIDERS, PROVIDER_PRESETS
+from .enums import CLOUD_PROVIDERS
+from .llm.keys import resolve_api_key
 from .models import Batch, Decision, Message, ModelConfig, Team, Ticket, Triage, User
 from .services.pipeline import as_utc, ticket_ref
 from .services.pricing import is_local, prices_for_row
@@ -43,14 +42,9 @@ def user_out_s(session: Session, user: User) -> dict:
     return user_out(user, teams)
 
 
-def has_api_key(row: ModelConfig) -> bool:
-    default = "ANTHROPIC_API_KEY" if row.provider == "anthropic" else PROVIDER_PRESETS.get(row.provider, (None, None))[1]
-    env = row.api_key_env or default
-    return bool(env and os.environ.get(env))
-
-
 def model_out(row: ModelConfig) -> dict:
     prices = prices_for_row(row)
+    key = resolve_api_key(row)
     return {
         "id": row.id,
         "name": row.name,
@@ -58,7 +52,9 @@ def model_out(row: ModelConfig) -> dict:
         "model_id": row.model_id,
         "base_url": row.base_url,
         "api_key_env": row.api_key_env,
-        "has_api_key": has_api_key(row),
+        "has_api_key": key.value is not None,
+        "api_key_source": key.source,
+        "api_key_hint": key.hint,
         "is_cloud": row.provider in CLOUD_PROVIDERS,
         "supports_logprobs": row.supports_logprobs,
         "temperature": row.temperature,

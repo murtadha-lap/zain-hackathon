@@ -54,8 +54,10 @@ RoutingRule = { category: Category, team_key: string, default_priority: Priority
 ModelConfig = {
   id: number, name: string, provider: Provider, model_id: string,   // e.g. "zain-triage-lora" or "claude-opus-5-5"
   base_url: string | null,          // vllm / openai_compatible, e.g. "http://localhost:8001/v1"
-  api_key_env: string | null,       // NAME of the env var holding the key (keys are never stored in the DB)
-  has_api_key: boolean,             // env var is set on the server
+  api_key_env: string | null,       // NAME of the env var read when no key is saved on the model
+  has_api_key: boolean,             // a usable key: saved on the model, or that env var is set
+  api_key_source: "stored" | "env" | null,
+  api_key_hint: string | null,      // last 4 characters of the saved key; the key itself is never returned
   is_cloud: boolean,                // derived from provider
   supports_logprobs: boolean,       // true for vllm; confidence is null without it
   temperature: number | null, max_tokens: number, timeout_s: number,
@@ -258,8 +260,8 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 | method | path | body → response |
 |---|---|---|
 | GET | `/api/models` | → `ModelConfig[]` (staff may call; used by the re-triage menu) |
-| POST | `/api/models` | `ModelConfig` without id/timestamps/derived fields → `ModelConfig` |
-| PATCH | `/api/models/{id}` | partial → `ModelConfig` |
+| POST | `/api/models` | `ModelConfig` without id/timestamps/derived fields, plus `api_key?: string` (write-only, stored encrypted) → `ModelConfig` |
+| PATCH | `/api/models/{id}` | partial → `ModelConfig`. `api_key` left out keeps the saved key, a string replaces it, `null` removes it |
 | DELETE | `/api/models/{id}` | → `{"ok": true}` (leaves the live order) |
 | PUT | `/api/models/live-order` | `{model_ids: number[]}` (first = tried first; others leave the order) → `ModelConfig[]` · 400 for a disabled model or a duplicate |
 | POST | `/api/models/{id}/test` | `{text?}` (default: a built-in sample ticket) → `{ok: boolean, latency_ms: number, message: string, triage: Triage | null}` (not saved) |

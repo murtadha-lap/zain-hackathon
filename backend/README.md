@@ -69,7 +69,7 @@ At startup the server also creates the tables and seeds the teams, routing and p
 | `SEED_MODELS` | on in development | add the 3 sample model rows |
 | `LOG_LEVEL` | INFO | |
 | `DATA_DIR` | `<repo>/data` | where `test.jsonl` for batches is read from (downloaded when missing) |
-| `ANTHROPIC_API_KEY`, ... | | API keys. The DB stores only the env var *name* (`api_key_env`) |
+| `ANTHROPIC_API_KEY`, ... | | Optional. Keys are pasted into Admin → Models and stored encrypted (`app/llm/keys.py`, key derived from `JWT_SECRET`); a model with no saved key reads the variable named in `api_key_env`, or the provider's usual one |
 
 Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v1`, a label recorded on each triage), `system_prompt` (the prompt text), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
 
@@ -91,7 +91,7 @@ Runtime settings are stored in the `settings` table and edited with `PUT /api/se
 |---|---|---|---|
 | `vllm` (local) | `openai.AsyncOpenAI(base_url=...)` | `response_format` json_schema (strict) | from `logprobs` / `top_logprobs=5` |
 | `openai_compatible` (cloud) | same | same | when `supports_logprobs` |
-| `google`, `groq`, `openrouter` (cloud) | same, with a preset base URL and key variable (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) | same | when `supports_logprobs` |
+| `google`, `groq`, `openrouter` (cloud) | same, with a preset base URL (key from the form, else `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) | same | when `supports_logprobs` |
 | `anthropic` (cloud) | `anthropic.AsyncAnthropic` | `output_config.format` json_schema, `effort` (no temperature) | none, so the ticket escalates with `no_confidence` by default |
 
 **Test provider.** `tests/mock_provider.py` is a deterministic keyword and regex classifier for Iraqi Arabic and Arabizi, used only by the test suite. It extracts TX/receipt references, amounts (`٥٠ الف`, `50 alf`, `ربع مليون`, number words) and relative dates, sets flags, writes a templated Iraqi-dialect draft, and emits fake logprobs. It is not a model. Its output goes through exactly the same parsing, confidence and check code as a real model.

@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { ProviderIcon } from "@/components/admin/model-select"
+import { needsKey, ProviderIcon } from "@/components/admin/model-select"
 import { useLabel } from "@/lib/hooks"
 import type { ModelConfig } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -137,16 +137,22 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
               No logprobs
             </Pill>
           )}
-          {m.api_key_env ? (
-            m.has_api_key ? (
-              <Pill tone="border-success/30 bg-success/10 text-success" icon={KeyRound} tip={`${m.api_key_env} is set on the server.`}>
-                Key set
-              </Pill>
-            ) : (
-              <Pill tone="border-destructive/30 bg-destructive/5 text-destructive" icon={KeyRound} tip={`${m.api_key_env} is not set on the server. Calls will fail until it is.`}>
-                Key missing
-              </Pill>
-            )
+          {m.has_api_key ? (
+            <Pill
+              tone="border-success/30 bg-success/10 text-success"
+              icon={KeyRound}
+              tip={
+                m.api_key_source === "stored"
+                  ? "The API key saved on this model, stored encrypted."
+                  : `The API key comes from ${m.api_key_env ?? "an environment variable"} on the server. Edit the model to save one here instead.`
+              }
+            >
+              {m.api_key_source === "stored" ? "Key saved" : "Key from env"}
+            </Pill>
+          ) : needsKey(m) ? (
+            <Pill tone="border-destructive/30 bg-destructive/5 text-destructive" icon={KeyRound} tip="No API key yet. Add it with Edit; calls fail until then.">
+              Key missing
+            </Pill>
           ) : null}
         </div>
 
@@ -165,10 +171,12 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
               </dd>
             </div>
           ) : null}
-          {m.api_key_env ? (
+          {m.api_key_source ? (
             <div>
-              <dt className="text-muted-foreground text-xs">API key env</dt>
-              <dd className="truncate font-mono text-xs">{m.api_key_env}</dd>
+              <dt className="text-muted-foreground text-xs">API key</dt>
+              <dd className="truncate font-mono text-xs">
+                {m.api_key_source === "stored" ? `••••••••${m.api_key_hint ?? ""}` : `from ${m.api_key_env ?? "the environment"}`}
+              </dd>
             </div>
           ) : null}
         </dl>

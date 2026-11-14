@@ -98,8 +98,13 @@ export interface ModelConfig {
   provider: Provider
   model_id: string
   base_url: string | null
+  /** Environment variable read when no key is saved on the model. */
   api_key_env: string | null
+  /** The model has a usable key: saved in Admin → Models, or in that environment variable. */
   has_api_key: boolean
+  api_key_source: "stored" | "env" | null
+  /** Last 4 characters of the saved key. The key itself is never sent back. */
+  api_key_hint: string | null
   is_cloud: boolean
   supports_logprobs: boolean
   temperature: number | null
@@ -127,13 +132,19 @@ export type ModelConfigInput = Omit<
   | "id"
   | "created_at"
   | "updated_at"
+  | "api_key_env"
   | "has_api_key"
+  | "api_key_source"
+  | "api_key_hint"
   | "is_cloud"
   | "live_priority"
   | "is_free"
   | "effective_price_in"
   | "effective_price_out"
->
+> & {
+  /** Write-only. Left out: the saved key stays; null: remove it. */
+  api_key?: string | null
+}
 
 export interface Settings {
   confidence_threshold: number

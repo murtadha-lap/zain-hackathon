@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pytest
 
+from app.config import get_config
 from app.db import new_session
+from app.llm import keys
+from app.llm.base import ProviderConfig
+from app.llm.keys import encrypt_api_key
 from app.models import ModelConfig, User
 from app.security import hash_password, start_session
 from app.services import telegram as tg
@@ -308,7 +312,54 @@ def test_batch_refuses_a_model_that_cannot_run(client, login):
     down = ModelConfig(name="Local", provider="vllm", model_id="x", base_url="http://127.0.0.1:9/v1")
     assert "not reachable" in real_model_problem(down)
     keyless = ModelConfig(name="Claude", provider="anthropic", model_id="claude-opus-5-5", api_key_env="ZSP_TEST_NO_SUCH_KEY")
-    assert "ZSP_TEST_NO_SUCH_KEY is not set" in real_model_problem(keyless)
+    assert "'Claude' has no API key" in real_model_problem(keyless)
+    keyless.api_key_encrypted = encrypt_api_key("sk-ant-test-000000000000")
+    assert real_model_problem(keyless) is None
+
+
+def test_model_api_key_typed_in_the_form(client, login, monkeypatch):
+    """The key typed in Admin → Models is saved encrypted, used for calls and never sent back."""
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    admin = login(*ADMIN)
+    key = "gsk_test_1234567890abcdWXYZ"
+    m = admin.post("/api/models", json={"name": "Groq", "provider": "groq", "model_id": "some-model", "api_key": f" {key}\n"}).json()
+    assert (m["has_api_key"], m["api_key_source"], m["api_key_hint"]) == (True, "stored", "WXYZ")
+    url = f"/api/models/{m['id']}"
+    assert key not in admin.get("/api/models").text
+    with new_session() as s:
+        row = s.get(ModelConfig, m["id"])
+        assert row.api_key_encrypted and key not in row.api_key_encrypted  # not in the clear in the database
+        cfg = ProviderConfig.from_row(row)
+        assert cfg.api_key == key and key not in repr(cfg)
+    # the saved key wins over the environment variable
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_from_env_000000000000")
+    with new_session() as s:
+        assert ProviderConfig.from_row(s.get(ModelConfig, m["id"])).api_key == key
+
+    # an edit that leaves the key out keeps it, a new key replaces it, null removes it
+    assert admin.patch(url, json={"notes": "n"}).json()["api_key_hint"] == "WXYZ"
+    assert admin.patch(url, json={"api_key": "gsk_other_0987654321QRST"}).json()["api_key_hint"] == "QRST"
+    removed = admin.patch(url, json={"api_key": None}).json()
+    assert (removed["has_api_key"], removed["api_key_source"], removed["api_key_hint"]) == (True, "env", None)
+    monkeypatch.delenv("GROQ_API_KEY")
+    assert next(x for x in admin.get("/api/models").json() if x["id"] == m["id"])["has_api_key"] is False
+    r = admin.post(f"{url}/test").json()
+    assert not r["ok"] and "'Groq' has no API key" in r["message"]
+
+    # a key with spaces or control characters is refused, and the 422 does not repeat it
+    for bad in ("gsk_has space_123456", "gsk_nul\x00_123456789", "gsk_ar_مفتاح_123456"):
+        r = admin.patch(url, json={"api_key": bad})
+        assert r.status_code == 422 and "gsk_" not in r.text
+
+    # after JWT_SECRET changes the saved key can't be decrypted: reported, never sent
+    admin.patch(url, json={"api_key": key})
+    other = get_config().model_copy(update={"jwt_secret": "another-secret-another-secret-12345678"})
+    monkeypatch.setattr(keys, "get_config", lambda: other)  # only the key store sees the new secret; sessions stay valid
+    after = next(x for x in admin.get("/api/models").json() if x["id"] == m["id"])
+    assert (after["has_api_key"], after["api_key_source"]) == (False, None)
+    with new_session() as s:
+        row = s.get(ModelConfig, m["id"])
+        assert "can't be read" in real_model_problem(row) and ProviderConfig.from_row(row).api_key is None
 
 
 def test_cloud_batch_cost_from_token_usage(client, login, tmp_path, monkeypatch):

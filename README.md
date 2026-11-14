@@ -167,9 +167,9 @@ The batch page shows:
 
 ### Cloud models
 
-Set the key in the backend environment before starting it (`ANTHROPIC_API_KEY`, or the variable named in the model's `api_key_env`; the database stores only the variable name, never the key). Enable the row in **Admin → Models**. Batches on the test split can always use it. Live tickets use it only when it is in the live order **and** **Admin → Settings → Allow cloud for live tickets** is on, because customer text must not leave the operator's server. Prices per 1M tokens can be set on the model (empty = the list price for known Claude models) and drive the batch cost. Claude requests use server-side refusal fallback by default (a switch on the model form).
+Paste the API key into the model form in **Admin → Models** (**Add model**, or **Edit** on an existing row). The backend stores it encrypted with a key derived from `JWT_SECRET` and never sends it back: the model card shows only its last 4 characters. Changing `JWT_SECRET` makes saved keys unreadable, so enter them again after a change. A model with no saved key still reads an environment variable (`ANTHROPIC_API_KEY`, or the one named in the model's `api_key_env`), so keys set that way keep working. Enable the row in **Admin → Models**. Batches on the test split can always use it. Live tickets use it only when it is in the live order **and** **Admin → Settings → Allow cloud for live tickets** is on, because customer text must not leave the operator's server. Prices per 1M tokens can be set on the model (empty = the list price for known Claude models) and drive the batch cost. Claude requests use server-side refusal fallback by default (a switch on the model form).
 
-**Google Gemini, Groq and OpenRouter** are providers of their own: pick one in the model form and the base URL and key variable (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) are filled in. They go through the OpenAI-compatible SDK and follow the same cloud rules.
+**Google Gemini, Groq and OpenRouter** are providers of their own: pick one in the model form and the base URL is filled in; paste the key in the same form. Without a saved key they read `GEMINI_API_KEY`, `GROQ_API_KEY` or `OPENROUTER_API_KEY`. They go through the OpenAI-compatible SDK and follow the same cloud rules.
 
 ## Telegram bot
 
@@ -199,7 +199,7 @@ Environment variables (backend, see [`backend/.env.example`](backend/.env.exampl
 | `SEED_DEMO` | false | `true`: the default users and the 200 example tickets are added at startup, once |
 | `SEED_ADMIN_PASSWORD`, `SEED_AGENT_PASSWORD`, `SEED_TEAM_PASSWORD` | — | passwords of the 3 default users; empty in production = random, printed once |
 | `DATA_DIR` | `<repo>/data` | where the test split for batches is read from (downloaded when missing) |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `VLLM_API_KEY` | — | only the ones your models need |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `VLLM_API_KEY` | — | optional: used only by a model with no key saved in **Admin → Models** |
 
 The frontend reads `BACKEND_URL` (default <http://localhost:8000>) and proxies `/api/*` there, so the auth cookie stays first-party.
 
@@ -254,7 +254,7 @@ The three passwords come from `SEED_ADMIN_PASSWORD`, `SEED_AGENT_PASSWORD` and `
 | `JWT_SECRET` | empty = created once in the `appdata` volume |
 | `COOKIE_SECURE`, `FRONTEND_ORIGIN` | set `true` and your `https://` address once the app is behind HTTPS |
 | `SEED_DEMO`, `SEED_*_PASSWORD` | the seed described above |
-| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, … | keys for the cloud models you add |
+| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, … | optional: keys are normally pasted into the model form; these are read only by a model with none saved |
 
 How the image is built ([`Dockerfile`](Dockerfile)): four stages, ordered so a rebuild reuses everything above the first changed layer. `web-deps` (node_modules) only rebuilds when `pnpm-lock.yaml` changes, `api-deps` (the Python virtualenv) only when `requirements.lock` changes, `web-build` when frontend code changes, and the final stage copies the three results onto a slim Python base with the Node binary. The UI listens on port 3000 and proxies `/api/*` to the backend on `127.0.0.1:8000` inside the container; [`docker/entrypoint.sh`](docker/entrypoint.sh) starts both and stops the container when either one exits.
 

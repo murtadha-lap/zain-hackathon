@@ -5,6 +5,7 @@ from ..db import get_session
 from ..deps import require_admin, require_staff
 from ..enums import PROVIDER_PRESETS
 from ..llm.base import ProviderConfig
+from ..llm.keys import encrypt_api_key
 from ..models import ModelConfig, Triage, utcnow
 from ..schemas import LiveOrderIn, ModelConfigCreate, ModelConfigOut, ModelConfigUpdate, ModelTestIn, ModelTestOut, OkResponse
 from ..serializers import model_out, triage_out
@@ -66,7 +67,7 @@ def set_live_order(body: LiveOrderIn, session: Session = Depends(get_session), _
 
 @router.post("", response_model=ModelConfigOut)
 def create_model(body: ModelConfigCreate, session: Session = Depends(get_session), _=Depends(require_admin)):
-    data = body.model_dump()
+    data = body.model_dump(exclude={"api_key"})
     data["provider"] = body.provider.value
     if body.provider.value in PROVIDER_PRESETS:
         preset_url, preset_env = PROVIDER_PRESETS[body.provider.value]
@@ -75,6 +76,8 @@ def create_model(body: ModelConfigCreate, session: Session = Depends(get_session
     if body.provider.value in ("vllm", "openai_compatible") and not body.base_url:
         raise HTTPException(400, "base_url is required for vllm / openai_compatible")
     row = ModelConfig(**data)
+    if body.api_key:
+        row.api_key_encrypted = encrypt_api_key(body.api_key)
     session.add(row)
     session.commit()
     session.refresh(row)
@@ -85,6 +88,9 @@ def create_model(body: ModelConfigCreate, session: Session = Depends(get_session
 def update_model(model_id: int, body: ModelConfigUpdate, session: Session = Depends(get_session), _=Depends(require_admin)):
     row = _get(session, model_id)
     data = body.model_dump(exclude_unset=True)
+    if "api_key" in data:  # left out: the saved key stays
+        key = data.pop("api_key")
+        row.api_key_encrypted = encrypt_api_key(key) if key else None
     if "provider" in data and data["provider"] is not None:
         data["provider"] = data["provider"].value
     nullable = {"base_url", "api_key_env", "temperature", "effort", "price_in_per_mtok", "price_out_per_mtok"}

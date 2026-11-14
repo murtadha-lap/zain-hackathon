@@ -12,7 +12,6 @@ the human-side numbers (edit size, label fixes) come from services/review_stats.
 from __future__ import annotations
 
 import asyncio
-import os
 import statistics
 from collections import Counter
 
@@ -21,7 +20,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from ..db import new_session
-from ..enums import PROVIDER_PRESETS
+from ..llm.keys import resolve_api_key
 from ..logging_utils import get_logger, mask_pii
 from ..models import Batch, ModelConfig, Ticket, Triage, utcnow
 from .evaluation import EvalItem, compute_eval
@@ -46,11 +45,7 @@ def model_problem(model: ModelConfig) -> str | None:
         except httpx.HTTPError:
             return f"The vLLM server for '{model.name}' is not reachable at {model.base_url}. Start it first (docs/vllm.md)."
         return None
-    default_env = "ANTHROPIC_API_KEY" if model.provider == "anthropic" else PROVIDER_PRESETS.get(model.provider, (None, None))[1]
-    env = model.api_key_env or default_env
-    if env and not os.environ.get(env):
-        return f"{env} is not set on the server, so '{model.name}' can't be called."
-    return None
+    return resolve_api_key(model).problem
 
 
 def estimate(session: Session, model: ModelConfig, rows: list) -> dict:

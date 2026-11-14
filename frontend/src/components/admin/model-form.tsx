@@ -2,8 +2,9 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Info, Save } from "lucide-react"
-import { useForm, useWatch } from "react-hook-form"
+import { Eye, EyeOff, Info, Save, Trash2, Undo2 } from "lucide-react"
+import { useState } from "react"
+import { type UseFormReturn, useForm, useWatch } from "react-hook-form"
 import { toast } from "sonner"
 import { z } from "zod"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -23,17 +24,16 @@ import type { ModelConfig, ModelConfigInput, Provider } from "@/lib/types"
 
 const PROVIDERS = ["vllm", "openai_compatible", "anthropic", "google", "groq", "openrouter"] as const
 
-// What the form fills in when a provider is picked.
-const PRESETS: Record<Provider, { base_url: string; env: string; model: string }> = {
-  vllm: { base_url: "http://localhost:8001/v1", env: "", model: "zain-triage-lora" },
-  openai_compatible: { base_url: "", env: "OPENAI_API_KEY", model: "gpt-5.5-mini" },
-  anthropic: { base_url: "", env: "ANTHROPIC_API_KEY", model: "claude-opus-5-5" },
-  google: { base_url: "https://generativelanguage.googleapis.com/v1beta/openai/", env: "GEMINI_API_KEY", model: "gemini-2.5-flash" },
-  groq: { base_url: "https://api.groq.com/openai/v1", env: "GROQ_API_KEY", model: "llama-3.3-70b-versatile" },
-  openrouter: { base_url: "https://openrouter.ai/api/v1", env: "OPENROUTER_API_KEY", model: "google/gemini-2.5-flash" },
+// What the form fills in when a provider is picked, and how that provider's keys start.
+const PRESETS: Record<Provider, { base_url: string; key: string; model: string }> = {
+  vllm: { base_url: "http://localhost:8001/v1", key: "the value given to --api-key", model: "zain-triage-lora" },
+  openai_compatible: { base_url: "", key: "sk-…", model: "gpt-5.5-mini" },
+  anthropic: { base_url: "", key: "sk-ant-…", model: "claude-opus-5-5" },
+  google: { base_url: "https://generativelanguage.googleapis.com/v1beta/openai/", key: "AIza…", model: "gemini-2.5-flash" },
+  groq: { base_url: "https://api.groq.com/openai/v1", key: "gsk_…", model: "llama-3.3-70b-versatile" },
+  openrouter: { base_url: "https://openrouter.ai/api/v1", key: "sk-or-…", model: "google/gemini-2.5-flash" },
 }
 const PRESET_URLS = Object.values(PRESETS).map((p) => p.base_url)
-const PRESET_ENVS = Object.values(PRESETS).map((p) => p.env)
 
 const intIn = (min: number, max: number, what: string) =>
   z
@@ -50,10 +50,13 @@ const schema = z
     provider: z.enum(PROVIDERS),
     model_id: z.string().trim().min(1, "Model id is required").max(200),
     base_url: z.string().trim(),
-    api_key_env: z
+    // Empty: keep the saved key (or none). Printable ASCII without spaces, like the server accepts.
+    api_key: z
       .string()
       .trim()
-      .refine((v) => v === "" || /^[A-Za-z_][A-Za-z0-9_]*$/.test(v), "Use an environment variable name like MY_API_KEY"),
+      .max(1024, "That is longer than any API key")
+      .refine((v) => /^[\x21-\x7e]*$/.test(v), "Paste the key as one line, without spaces"),
+    remove_api_key: z.boolean(),
     temperature: z
       .string()
       .trim()
@@ -90,7 +93,8 @@ function defaults(model?: ModelConfig): FormValues {
       provider: model.provider,
       model_id: model.model_id,
       base_url: model.base_url ?? "",
-      api_key_env: model.api_key_env ?? "",
+      api_key: "",
+      remove_api_key: false,
       temperature: model.temperature === null ? "" : String(model.temperature),
       supports_logprobs: model.supports_logprobs,
       effort: model.effort ?? "medium",
@@ -108,7 +112,8 @@ function defaults(model?: ModelConfig): FormValues {
     provider: "vllm",
     model_id: "",
     base_url: "http://localhost:8001/v1",
-    api_key_env: "",
+    api_key: "",
+    remove_api_key: false,
     temperature: "0",
     supports_logprobs: true,
     effort: "medium",
@@ -130,7 +135,8 @@ function toPayload(v: FormValues): ModelConfigInput {
     provider: v.provider,
     model_id: v.model_id.trim(),
     base_url: openaiLike ? v.base_url.trim() : null,
-    api_key_env: openaiLike || anthropic ? v.api_key_env.trim() || null : null,
+    // sent only when typed or removed, so an edit that leaves the field empty keeps the saved key
+    ...(v.api_key ? { api_key: v.api_key } : v.remove_api_key ? { api_key: null } : {}),
     supports_logprobs: openaiLike ? v.supports_logprobs : false,
     temperature: openaiLike && v.temperature !== "" ? Number(v.temperature) : null,
     effort: anthropic ? v.effort : null,
@@ -195,7 +201,6 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
     const preset = PRESETS[p]
     // Replace what another provider's preset filled in; keep anything the admin typed.
     if (PRESET_URLS.includes(v.base_url)) form.setValue("base_url", preset.base_url)
-    if (PRESET_ENVS.includes(v.api_key_env)) form.setValue("api_key_env", preset.env)
     form.setValue("supports_logprobs", p === "vllm")
     form.trigger()
   }
@@ -279,43 +284,33 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
           />
 
           {openaiLike ? (
+            <FormField
+              control={form.control}
+              name="base_url"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Base URL</FormLabel>
+                  <FormControl>
+                    <Input
+                      className="font-mono text-sm"
+                      placeholder={PRESETS[provider].base_url || "https://api.example.com/v1"}
+                      spellCheck={false}
+                      autoCapitalize="off"
+                      {...field}
+                    />
+                  </FormControl>
+                  <FormDescription>OpenAI-compatible endpoint, including /v1.</FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          ) : null}
+
+          <ApiKeyField form={form} model={model} provider={provider} />
+
+          {openaiLike ? (
             <>
-              <FormField
-                control={form.control}
-                name="base_url"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Base URL</FormLabel>
-                    <FormControl>
-                      <Input
-                        className="font-mono text-sm"
-                        placeholder={PRESETS[provider].base_url || "https://api.example.com/v1"}
-                        spellCheck={false}
-                        autoCapitalize="off"
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormDescription>OpenAI-compatible endpoint, including /v1.</FormDescription>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
               <div className="grid gap-5 sm:grid-cols-2">
-                <FormField
-                  control={form.control}
-                  name="api_key_env"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        API key env var <span className="text-muted-foreground font-normal">(optional)</span>
-                      </FormLabel>
-                      <FormControl>
-                        <Input className="font-mono text-sm" placeholder={PRESETS[provider].env || "VLLM_API_KEY"} spellCheck={false} {...field} />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
                 <FormField
                   control={form.control}
                   name="temperature"
@@ -371,19 +366,6 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
                           <SelectItem value="high">High (most thorough)</SelectItem>
                         </SelectContent>
                       </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-                <FormField
-                  control={form.control}
-                  name="api_key_env"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>API key env var</FormLabel>
-                      <FormControl>
-                        <Input className="font-mono text-sm" placeholder="ANTHROPIC_API_KEY" spellCheck={false} {...field} />
-                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -525,5 +507,90 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
         </SheetFooter>
       </form>
     </Form>
+  )
+}
+
+/** The key is write-only: the server keeps it encrypted and only ever returns its last 4 characters. */
+function ApiKeyField({ form, model, provider }: { form: UseFormReturn<FormValues>; model?: ModelConfig; provider: Provider }) {
+  const [shown, setShown] = useState(false)
+  const typed = useWatch({ control: form.control, name: "api_key" })
+  const remove = useWatch({ control: form.control, name: "remove_api_key" })
+  const hasSaved = model?.api_key_source === "stored"
+  const optional = provider === "vllm"
+
+  const toggleRemove = () => {
+    form.setValue("remove_api_key", !remove, { shouldDirty: true })
+    if (!remove) form.setValue("api_key", "", { shouldValidate: true, shouldDirty: true })
+  }
+
+  let help: string
+  if (remove) help = "The saved key is removed when you save. Calls fail until a new one is added."
+  else if (typed.trim()) help = hasSaved ? "Replaces the saved key when you save." : "Stored encrypted on the server and never shown again."
+  else if (hasSaved)
+    help = `${model?.api_key_hint ? `A key ending in ${model.api_key_hint}` : "A key"} is saved. Leave this empty to keep it, or paste a new one.`
+  else if (model?.api_key_source === "env")
+    help = `Read from ${model.api_key_env ?? "an environment variable"} on the server for now. A key saved here takes its place.`
+  else if (optional) help = "Only if the vLLM server was started with --api-key."
+  else help = "Stored encrypted on the server and never shown again. Calls fail until a key is saved."
+
+  return (
+    <FormField
+      control={form.control}
+      name="api_key"
+      render={({ field }) => (
+        <FormItem>
+          <div className="flex items-center justify-between gap-2">
+            <FormLabel>
+              API key {optional ? <span className="text-muted-foreground font-normal">(optional)</span> : null}
+            </FormLabel>
+            {hasSaved ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={toggleRemove}
+                className={remove ? undefined : "text-destructive hover:text-destructive"}
+              >
+                {remove ? <Undo2 /> : <Trash2 />}
+                {remove ? "Keep saved key" : "Remove saved key"}
+              </Button>
+            ) : null}
+          </div>
+          <div className="relative">
+            <FormControl>
+              <Input
+                {...field}
+                type={shown ? "text" : "password"}
+                // [&::-ms-reveal]: Edge's own eye button would sit next to ours
+                className="pr-10 font-mono text-sm [&::-ms-reveal]:hidden"
+                placeholder={hasSaved && !remove ? `••••••••${model?.api_key_hint ?? ""}` : PRESETS[provider].key}
+                // a password field: stop the browser from filling in the admin's own login password
+                autoComplete="new-password"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-1p-ignore
+                data-lpignore="true"
+                disabled={remove}
+              />
+            </FormControl>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground absolute top-1/2 right-0.5 -translate-y-1/2"
+              onClick={() => setShown((s) => !s)}
+              disabled={remove}
+              aria-label={shown ? "Hide the key" : "Show the key"}
+              aria-pressed={shown}
+            >
+              {shown ? <EyeOff /> : <Eye />}
+            </Button>
+          </div>
+          <FormDescription>{help}</FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
   )
 }

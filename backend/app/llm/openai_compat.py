@@ -1,7 +1,6 @@
 """vLLM (local) and any OpenAI-compatible API, via the official `openai` SDK."""
 from __future__ import annotations
 
-import os
 import time
 
 from openai import AsyncOpenAI
@@ -15,7 +14,9 @@ class OpenAICompatProvider:
 
     async def complete(self, system: str, user: str, schema: dict) -> LLMResult:
         cfg = self.cfg
-        api_key = (os.environ.get(cfg.api_key_env) if cfg.api_key_env else None) or "EMPTY"
+        if not cfg.api_key and cfg.api_key_problem:
+            raise LLMError(cfg.api_key_problem)
+        api_key = cfg.api_key or "EMPTY"  # vLLM started without --api-key accepts any value
         kwargs = dict(
             model=cfg.model_id,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],

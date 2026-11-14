@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..enums import PROVIDER_PRESETS
+from .keys import resolve_api_key
 
 
 @dataclass
@@ -47,7 +48,8 @@ class ProviderConfig:
     provider: str
     model_id: str
     base_url: str | None = None
-    api_key_env: str | None = None
+    api_key: str | None = field(default=None, repr=False)  # decrypted; kept out of repr and logs
+    api_key_problem: str | None = None  # why a provider that needs a key has none
     supports_logprobs: bool = False
     temperature: float | None = None
     max_tokens: int = 1024
@@ -57,14 +59,16 @@ class ProviderConfig:
 
     @classmethod
     def from_row(cls, row: Any) -> "ProviderConfig":
-        preset_url, preset_env = PROVIDER_PRESETS.get(row.provider, (None, None))
+        preset_url, _env = PROVIDER_PRESETS.get(row.provider, (None, None))
+        key = resolve_api_key(row)
         return cls(
             id=row.id,
             name=row.name,
             provider=row.provider,
             model_id=row.model_id,
             base_url=row.base_url or preset_url,
-            api_key_env=row.api_key_env or preset_env,
+            api_key=key.value,
+            api_key_problem=key.problem,
             supports_logprobs=bool(row.supports_logprobs),
             temperature=row.temperature,
             max_tokens=row.max_tokens,

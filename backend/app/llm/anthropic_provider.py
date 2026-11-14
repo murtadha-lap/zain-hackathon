@@ -5,7 +5,6 @@ pipeline's confidence is null for this provider.
 """
 from __future__ import annotations
 
-import os
 import time
 
 from anthropic import AsyncAnthropic
@@ -19,9 +18,9 @@ class AnthropicProvider:
 
     async def complete(self, system: str, user: str, schema: dict) -> LLMResult:
         cfg = self.cfg
-        api_key = os.environ.get(cfg.api_key_env or "ANTHROPIC_API_KEY")
+        api_key = cfg.api_key
         if not api_key:
-            raise LLMError(f"environment variable {cfg.api_key_env or 'ANTHROPIC_API_KEY'} is not set")
+            raise LLMError(cfg.api_key_problem or "no API key")
         kwargs = dict(
             model=cfg.model_id,
             max_tokens=cfg.max_tokens,

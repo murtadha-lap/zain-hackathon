@@ -73,6 +73,8 @@ class ModelConfig(SQLModel, table=True):
     model_id: str = Field(max_length=255)
     base_url: str | None = Field(default=None, max_length=512)
     api_key_env: str | None = Field(default=None, max_length=128)
+    # The key typed in Admin → Models, encrypted (llm/keys.py). Never sent back to the browser.
+    api_key_encrypted: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     supports_logprobs: bool = Field(default=False)
     temperature: float | None = Field(default=None)
     max_tokens: int = Field(default=1024)
