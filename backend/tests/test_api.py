@@ -1,7 +1,15 @@
+import asyncio
+import itertools
 import json
 from pathlib import Path
 
 import pytest
+
+from app.db import new_session
+from app.models import User
+from app.security import create_token, hash_password
+from app.services import telegram as tg
+from app.services.pipeline import auto_triage_ticket
 
 REPO = Path(__file__).resolve().parent.parent.parent
 
@@ -13,17 +21,36 @@ SECURITY = ("security@zain.local", "Team123!")
 CLEAR = "السلام عليكم، حولت ربع مليون لأخوية البارحة وطلعتلي العملية ناجحة بس هو للحين ما وصلته. رقم العملية TX84213907"
 MIXED = "الحوالة TX61004477 ما وصلت للمستلم، وفوگاها من البارحة البطاقة انقفلت وما أگدر أفتح الحساب أصلاً. شنو أسوي؟"
 
+_update_ids = itertools.count(1000)
+
+
+def telegram_ticket(text: str, chat_id: int = 555100) -> int:
+    """A customer writes to the bot: the update becomes a ticket and is auto-triaged, as the poller does."""
+    msg = {"message_id": 1, "date": 1793000000, "chat": {"id": chat_id, "type": "private"},
+           "from": {"id": chat_id, "first_name": "Ali", "last_name": "Hasan"}, "text": text}
+    with new_session() as s:
+        incoming = tg.process_update(s, {"update_id": next(_update_ids), "message": msg})
+    assert incoming is not None and incoming.triage_ticket_id is not None, "expected a new ticket"
+    asyncio.run(auto_triage_ticket(incoming.triage_ticket_id))
+    return incoming.triage_ticket_id
+
 
 def test_auth_and_meta(client, login):
     assert client.get("/api/auth/me").status_code == 401
     r = client.post("/api/auth/login", json={"email": "admin@zain.local", "password": "wrong"})
     assert r.status_code == 401
-    r = client.post("/api/auth/register", json={"email": "new@x.iq", "password": "secret123", "full_name": "New One"})
-    assert r.status_code == 200 and r.json()["role"] == "customer"
-    assert "zsp_token" in r.cookies or client.cookies.get("zsp_token")
-    assert client.get("/api/auth/me").json()["email"] == "new@x.iq"
-    assert client.post("/api/auth/register", json={"email": "new@x.iq", "password": "secret123", "full_name": "x"}).status_code == 409
-    meta = client.get("/api/meta").json()
+    # no self-registration: customers only reach support through the Telegram bot
+    assert client.post("/api/auth/register", json={"email": "new@x.iq", "password": "secret123", "full_name": "x"}).status_code == 404
+    with new_session() as s:
+        contact = User(email="tg1@telegram.local", full_name="Contact", role="customer", password_hash=hash_password("secret123"))
+        s.add(contact)
+        s.commit()
+        contact_id = contact.id
+    r = client.post("/api/auth/login", json={"email": "tg1@telegram.local", "password": "secret123"})
+    assert r.status_code == 403 and "Telegram" in r.json()["detail"]
+    token = create_token(contact_id, "customer")
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    meta = login(*ADMIN).get("/api/meta").json()
     assert len(meta["categories"]) == 9 and meta["categories"][0]["label_ar"]
     assert {p["key"]: p["is_cloud"] for p in meta["providers"]}["anthropic"] is True
     assert client.post("/api/auth/logout").json() == {"ok": True}
@@ -36,31 +63,22 @@ def test_auth_and_meta(client, login):
 
 
 def test_role_forbidden(client, login):
-    cust = login("customer@zain.local", "Customer123!")
-    for method, path in [("get", "/api/settings"), ("get", "/api/teams"), ("get", "/api/stats/overview"),
-                         ("get", "/api/users"), ("get", "/api/batches"), ("get", "/api/export/tickets.csv")]:
-        assert getattr(cust, method)(path).status_code == 403, path
     agent = login(*AGENT)
+    for method, path in [("get", "/api/stats/overview"), ("get", "/api/users"), ("get", "/api/export/tickets.csv")]:
+        assert getattr(agent, method)(path).status_code == 403, path
     assert agent.get("/api/settings").status_code == 200
     assert agent.put("/api/settings", json={"confidence_threshold": 0.5}).status_code == 403
-    assert agent.get("/api/users").status_code == 403
-    assert agent.post("/api/tickets", json={"text": "hello there"}).status_code == 403
+    assert agent.post("/api/tickets", json={"text": "hello there"}).status_code == 405  # tickets come from Telegram
+    admin = login(*ADMIN)
+    r = admin.post("/api/users", json={"email": "c@x.iq", "full_name": "C", "password": "secret123", "role": "customer"})
+    assert r.status_code == 400
     team = login(*TRANSFERS)
     assert team.get("/api/models").status_code == 200
     assert team.post("/api/models", json={"name": "x", "provider": "mock", "model_id": "m"}).status_code == 403
 
 
-def test_customer_to_resolution_flow(client, login):
-    cust = login("customer@zain.local", "Customer123!")
-    r = cust.post("/api/tickets", json={"text": CLEAR, "channel": "whatsapp"})
-    assert r.status_code == 200, r.text
-    tid = r.json()["id"]
-    assert r.json()["ref"] == f"ZS-{tid:06d}"
-
-    # customer view hides triage internals
-    d = cust.get(f"/api/tickets/{tid}").json()
-    assert d["status"] == "routed" and d["triage"] is None and d["draft_md"] == "" and d["confidence"] is None
-    assert d["decisions"] == [] and d["flags"] == []
+def test_telegram_to_resolution_flow(client, login):
+    tid = telegram_ticket(CLEAR)
 
     team = login(*TRANSFERS)
     page = team.get("/api/tickets", params={"status": "routed"}).json()
@@ -81,24 +99,26 @@ def test_customer_to_resolution_flow(client, login):
     approve = next(x for x in r.json()["decisions"] if x["action"] == "approve")
     assert approve["draft_edited"] is True
 
-    d = cust.get(f"/api/tickets/{tid}").json()
-    assert d["status"] == "resolved" and d["messages"][-1]["author_type"] == "staff"
+    d = r.json()
+    assert d["ref"] == f"ZS-{tid:06d}" and d["channel"] == "telegram" and d["messages"][-1]["author_type"] == "staff"
 
-    # customer reply reopens it to the team
-    d = cust.post(f"/api/tickets/{tid}/messages", json={"body": "شكراً بس بعد ما وصلت"}).json()
-    assert d["status"] == "routed" and len(d["messages"]) == 2
+    # writing again after the answer opens a new ticket for the same contact
+    tid2 = telegram_ticket("شكراً بس بعد ما وصلت الحوالة TX84213907")
+    assert tid2 != tid
 
     admin = login(*ADMIN)
     assert admin.get(f"/api/tickets/{tid}").json()["triage"]["raw_output"]
     ov = admin.get("/api/stats/overview").json()
-    assert ov["tickets_total"] >= 1 and len(ov["daily"]) == 14 and len(ov["confidence_histogram"]) == 10
+    assert ov["tickets_total"] == 2 and len(ov["daily"]) == 14 and len(ov["confidence_histogram"]) == 10
+    wf = ov["workflow"]
+    assert wf["received"] == 2 and wf["answered"] == 1 and wf["ai_routed"] + wf["ai_escalated"] == 2
+    assert wf["with_teams"] + wf["with_agents"] == 1 and wf["waiting_for_ai"] == 0
     me = team.get("/api/stats/me").json()
     assert me["resolved_today"] == 1
 
 
 def test_escalated_ticket_agent_flow(client, login):
-    cust = login("customer@zain.local", "Customer123!")
-    tid = cust.post("/api/tickets", json={"text": MIXED}).json()["id"]
+    tid = telegram_ticket(MIXED)
     agent = login(*AGENT)
     page = agent.get("/api/tickets", params={"status": "escalated"}).json()
     item = next(i for i in page["items"] if i["id"] == tid)
@@ -215,8 +235,7 @@ def test_cloud_guard_batch_and_retriage(client, login):
     admin = login(*ADMIN)
     claude = next(m for m in admin.get("/api/models").json() if m["provider"] == "anthropic")
     admin.patch(f"/api/models/{claude['id']}", json={"enabled": True})
-    cust = login("customer@zain.local", "Customer123!")
-    tid = cust.post("/api/tickets", json={"text": CLEAR}).json()["id"]
+    tid = telegram_ticket(CLEAR)
     r = admin.post(f"/api/tickets/{tid}/retriage", json={"model_config_id": claude["id"]})
     assert r.status_code == 400 and "live ticket" in r.json()["detail"]
     r = admin.post("/api/batches", json={"model_config_id": claude["id"], "ticket_ids": [tid]})
@@ -225,9 +244,8 @@ def test_cloud_guard_batch_and_retriage(client, login):
 
 
 def test_pagination_and_filters(client, login):
-    cust = login("customer@zain.local", "Customer123!")
     for i in range(3):
-        cust.post("/api/tickets", json={"text": f"{CLEAR} {i}"})
+        telegram_ticket(f"{CLEAR} {i}", chat_id=555200 + i)
     admin = login(*ADMIN)
     p = admin.get("/api/tickets", params={"page_size": 2, "sort": "-priority"}).json()
     assert p["total"] == 3 and len(p["items"]) == 2 and p["page_size"] == 2
@@ -236,7 +254,6 @@ def test_pagination_and_filters(client, login):
     assert admin.get("/api/tickets", params={"q": first["ref"]}).json()["total"] >= 1
     assert admin.get("/api/tickets", params={"q": "TX84213907"}).json()["total"] == 3
     assert admin.get("/api/tickets", params={"category": "failed_transfer", "status": "routed,escalated"}).json()["total"] == 3
-    assert cust.get("/api/tickets").json()["total"] == 3
-    other = login("customer2@zain.local", "Customer123!")
-    assert other.get("/api/tickets").json()["total"] == 0
-    assert other.get(f"/api/tickets/{first['id']}").status_code == 404
+    security = login(*SECURITY)
+    assert security.get("/api/tickets").json()["total"] == 0
+    assert security.get(f"/api/tickets/{first['id']}").status_code == 404

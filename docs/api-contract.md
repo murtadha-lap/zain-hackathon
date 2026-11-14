@@ -12,7 +12,7 @@ This file is the single source of truth for the HTTP API. Backend (`backend/`, F
 
 | name | values |
 |---|---|
-| `Role` | `customer`, `agent` (human reviewer of escalated / not-sure tickets), `team_member` (works a team's queue), `admin` |
+| `Role` | `customer` (Telegram contact, created by the bot, cannot sign in), `agent` (human reviewer of escalated / not-sure tickets), `team_member` (works a team's queue), `admin` |
 | `Category` | `failed_transfer`, `wrong_recipient`, `login_problem`, `agent_dispute`, `card_issue`, `topup_balance`, `bill_payment`, `suspected_fraud`, `general_question` |
 | `Priority` | `high`, `medium`, `low` |
 | `Channel` | `app`, `whatsapp`, `telegram` |
@@ -126,7 +126,7 @@ TicketDetail = TicketListItem & {
 }
 ```
 
-For `customer` callers the backend returns `TicketDetail` with `triage = null`, `triage_history = []`, `decisions = []`, `gold = null`, `draft_md = ""`, `ai_draft = ""`, `confidence = null`, `flags = []`, `escalation_reason = null`; status is shown as is.
+Only staff call the API. Customers write to the Telegram bot; their messages become tickets and follow-up messages (`author_type = "customer"`).
 
 ```ts
 Batch = {
@@ -152,8 +152,7 @@ Role column: who may call. `staff` = agent, team_member, admin.
 
 | method | path | role | body → response |
 |---|---|---|---|
-| POST | `/api/auth/login` | public | `{email, password}` → `User` (sets cookie) · 401 on bad credentials |
-| POST | `/api/auth/register` | public | `{email, password (min 8), full_name}` → `User` (role `customer`, sets cookie) · 409 if email exists |
+| POST | `/api/auth/login` | public | `{email, password}` → `User` (sets cookie) · 401 on bad credentials · 403 for a Telegram contact (`customer`) |
 | POST | `/api/auth/logout` | any | → `{"ok": true}` (clears cookie) |
 | GET | `/api/auth/me` | any | → `User` |
 
@@ -177,7 +176,17 @@ Overview = {
   median_resolution_s: number | null,
   daily: { date: string, created: number, resolved: number, escalated: number }[],  // last 14 days
   confidence_histogram: { bucket: string, count: number }[],  // "0.0-0.1" ... "0.9-1.0"
-  recent_batches: Batch[]   // last 5
+  recent_batches: Batch[],  // last 5
+  workflow: {               // live tickets only (is_synthetic = false)
+    received: number,       // all live tickets (from the Telegram bot)
+    waiting_for_ai: number, // status new | processing
+    ai_routed: number,      // latest triage decision = routed (AI sure -> team)
+    ai_escalated: number,   // latest triage decision = escalated (AI unsure -> agent)
+    with_agents: number,    // status escalated
+    with_teams: number,     // status routed
+    answered: number,       // status resolved
+    closed: number          // status closed
+  }
 }
 ```
 
@@ -186,7 +195,7 @@ Overview = {
 | method | path | body → response |
 |---|---|---|
 | GET | `/api/users?role=&q=&team_key=` | → `User[]` |
-| POST | `/api/users` | `{email, full_name, password, role, team_key?}` → `User` · `team_key` required when role is `team_member` |
+| POST | `/api/users` | `{email, full_name, password, role, team_key?}` → `User` · `team_key` required when role is `team_member` · role must be a staff role (400 for `customer`) |
 | PATCH | `/api/users/{id}` | `{full_name?, role?, team_key?, is_active?, password?}` → `User` |
 | DELETE | `/api/users/{id}` | → `{"ok": true}` (soft: sets `is_active=false`; an admin cannot deactivate themselves) |
 
@@ -218,10 +227,8 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 
 | method | path | role | body → response |
 |---|---|---|---|
-| POST | `/api/tickets` | customer | `{text (5..4000 chars), channel?}` → `TicketDetail` (auto-triage runs in background when enabled) |
-| GET | `/api/tickets` | any | query: `status` (comma list), `category`, `priority`, `team_key`, `escalation_reason`, `assignee` (`me`, `none` for unassigned, or a user id), `q` (text / ref search), `is_synthetic`, `sort` (`-created_at` default, `created_at`, `-priority`, `confidence`), `page`, `page_size` → `Page<TicketListItem>`. Scope: customer → own; team_member → tickets of own team; agent/admin → all |
+| GET | `/api/tickets` | any | query: `status` (comma list), `category`, `priority`, `team_key`, `escalation_reason`, `assignee` (`me`, `none` for unassigned, or a user id), `q` (text / ref search), `is_synthetic`, `sort` (`-created_at` default, `created_at`, `-priority`, `confidence`), `page`, `page_size` → `Page<TicketListItem>`. Scope: team_member → tickets of own team; agent/admin → all |
 | GET | `/api/tickets/{id}` | any (scoped) | → `TicketDetail` |
-| POST | `/api/tickets/{id}/messages` | customer (own) | `{body}` → `TicketDetail` · reopens a resolved/closed ticket (`routed` if it has a team, else `new`) |
 | PUT | `/api/tickets/{id}/draft` | staff | `{draft_md}` → `TicketDetail` (autosave; logs at most one `draft_saved` decision per user per minute) |
 | PATCH | `/api/tickets/{id}/labels` | agent, admin, team_member (own team; cannot change category) | `{category?, secondary_category?, priority?, fields?, note?}` → `TicketDetail` (`relabel` decision; team follows routing table if category changed and status is routed) |
 | POST | `/api/tickets/{id}/route` | agent, admin | `{team_key?, note?}` (default: team from routing table) → `TicketDetail` (status `routed`) |

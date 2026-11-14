@@ -79,6 +79,20 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
         hist[min(9, max(0, int(c * 10)))] += 1
     histogram = [{"bucket": f"{i / 10:.1f}-{(i + 1) / 10:.1f}", "count": hist[i]} for i in range(10)]
 
+    live = [t for t in tickets if not t.is_synthetic]
+    live_decisions = Counter(latest[t.latest_triage_id].decision for t in live if t.latest_triage_id in latest)
+    live_status = Counter(t.status for t in live)
+    workflow = {
+        "received": len(live),
+        "waiting_for_ai": live_status["new"] + live_status["processing"],
+        "ai_routed": live_decisions["routed"],
+        "ai_escalated": live_decisions["escalated"],
+        "with_agents": live_status["escalated"],
+        "with_teams": live_status["routed"],
+        "answered": live_status["resolved"],
+        "closed": live_status["closed"],
+    }
+
     recent = session.exec(select(Batch).order_by(Batch.id.desc()).limit(5)).all()
     return {
         "tickets_total": total,
@@ -94,6 +108,7 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
         "daily": daily,
         "confidence_histogram": histogram,
         "recent_batches": [batch_out(b) for b in recent],
+        "workflow": workflow,
     }
 
 

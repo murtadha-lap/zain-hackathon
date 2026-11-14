@@ -130,12 +130,6 @@ class LoginIn(BaseModel):
     password: str
 
 
-class RegisterIn(BaseModel):
-    email: str = Field(min_length=3, max_length=255)
-    password: str = Field(min_length=8, max_length=128)
-    full_name: str = Field(min_length=1, max_length=255)
-
-
 class UserOut(APIModel):
     id: int
     email: str
@@ -430,15 +424,6 @@ class TicketDetail(TicketListItem):
     resolved_at: datetime | None
 
 
-class TicketCreate(BaseModel):
-    text: str = Field(min_length=5, max_length=4000)
-    channel: Channel = Channel.app
-
-
-class MessageCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=4000)
-
-
 class DraftIn(BaseModel):
     draft_md: str = Field(max_length=8000)
 
@@ -575,6 +560,18 @@ class HistogramBucket(APIModel):
     count: int
 
 
+class WorkflowOut(APIModel):
+    """Live tickets (not synthetic) at each step: Telegram -> AI triage -> team or agent -> answered."""
+    received: int
+    waiting_for_ai: int
+    ai_routed: int
+    ai_escalated: int
+    with_agents: int
+    with_teams: int
+    answered: int
+    closed: int
+
+
 class OverviewOut(APIModel):
     tickets_total: int
     by_status: dict[str, int]
@@ -589,6 +586,7 @@ class OverviewOut(APIModel):
     daily: list[DailyPoint]
     confidence_histogram: list[HistogramBucket]
     recent_batches: list[BatchOut]
+    workflow: WorkflowOut
 
 
 class MyStatsOut(APIModel):

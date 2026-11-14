@@ -4,6 +4,7 @@ from sqlmodel import Session, select
 
 from ..db import get_session
 from ..deps import require_admin
+from ..enums import STAFF_ROLES
 from ..models import Team, User
 from ..schemas import OkResponse, UserCreate, UserOut, UserUpdate
 from ..security import hash_password
@@ -11,6 +12,11 @@ from ..serializers import user_out
 from ..services.routing import team_names
 
 router = APIRouter(prefix="/api/users", tags=["users"])
+
+
+def _require_staff_role(role: str) -> None:
+    if role not in STAFF_ROLES:
+        raise HTTPException(400, "Only staff roles can be assigned. Telegram contacts are created by the bot.")
 
 
 def _validate_team(session: Session, role: str, team_key: str | None) -> str | None:
@@ -45,6 +51,7 @@ def create_user(body: UserCreate, session: Session = Depends(get_session), _=Dep
         raise HTTPException(422, "Invalid email")
     if session.exec(select(User).where(User.email == email)).first():
         raise HTTPException(409, "Email already exists")
+    _require_staff_role(body.role.value)
     team_key = _validate_team(session, body.role.value, body.team_key)
     user = User(email=email, full_name=body.full_name.strip(), role=body.role.value, team_key=team_key,
                 password_hash=hash_password(body.password))
@@ -64,6 +71,8 @@ def update_user(user_id: int, body: UserUpdate, session: Session = Depends(get_s
         raise HTTPException(400, "You cannot deactivate or demote yourself")
     if "full_name" in data and data["full_name"]:
         user.full_name = data["full_name"].strip()
+    if data.get("role"):
+        _require_staff_role(data["role"].value)
     role = data["role"].value if data.get("role") else user.role
     team_key = data["team_key"] if "team_key" in data else user.team_key
     user.team_key = _validate_team(session, role, team_key)

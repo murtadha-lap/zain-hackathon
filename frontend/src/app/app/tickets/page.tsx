@@ -320,7 +320,7 @@ function TicketsList() {
                   title: "Nothing assigned to you",
                   description: "Use “Assign to me” in a queue to pick up a ticket.",
                 }
-              : { title: "No tickets yet", description: "Customer requests and uploaded batches appear here." }
+              : { title: "No tickets yet", description: "Messages to the Telegram bot and uploaded batches appear here." }
         }
         pagination={
           data

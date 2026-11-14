@@ -166,7 +166,7 @@ ESCALATION_LABELS = {
 }
 
 ROLE_LABELS = {
-    "customer": "Customer",
+    "customer": "Telegram contact",
     "agent": "Human agent",
     "team_member": "Team member",
     "admin": "Admin",

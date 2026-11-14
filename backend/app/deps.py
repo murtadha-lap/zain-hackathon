@@ -29,7 +29,7 @@ def get_current_user(request: Request, session: Session = Depends(get_session)) 
         user = session.get(User, int(payload["sub"]))
     except (TypeError, ValueError):
         user = None
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.role not in STAFF_ROLES:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired session")
     return user
 

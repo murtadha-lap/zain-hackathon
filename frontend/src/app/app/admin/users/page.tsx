@@ -33,7 +33,7 @@ const TABS: { value: "all" | Role; label: string }[] = [
   { value: "admin", label: "Admins" },
   { value: "agent", label: "Agents" },
   { value: "team_member", label: "Team" },
-  { value: "customer", label: "Customers" },
+  { value: "customer", label: "Telegram contacts" },
 ]
 
 export default function UsersPage() {
@@ -168,6 +168,7 @@ export default function UsersPage() {
       cell: ({ row }) => {
         const u = row.original
         const self = u.id === me?.id
+        if (u.role === "customer") return null // created by the Telegram bot, nothing to manage
         return (
           <div className="flex justify-end">
             <DropdownMenu>

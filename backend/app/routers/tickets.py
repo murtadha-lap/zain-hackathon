@@ -16,17 +16,15 @@ from ..schemas import (
     DraftIn,
     EscalateIn,
     LabelsIn,
-    MessageCreate,
     Page,
     RetriageIn,
     RouteIn,
-    TicketCreate,
     TicketDetail,
     TicketListItem,
 )
 from ..serializers import fields_out, ticket_detail, ticket_list_items
-from ..services.pipeline import PipelineError, as_utc, auto_triage_ticket, triage_ticket
-from ..services.routing import get_settings, route_for
+from ..services.pipeline import PipelineError, as_utc, triage_ticket
+from ..services.routing import route_for
 from ..services.telegram import send_ticket_reply
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
@@ -37,16 +35,12 @@ _REF_RE = re.compile(r"^\s*(?:ZS-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 # --------------------------------------------------------------------------- helpers
 
 def scope_filter(stmt, user: User):
-    if user.role == "customer":
-        return stmt.where(Ticket.customer_id == user.id)
     if user.role == "team_member":
         return stmt.where(Ticket.team_key == (user.team_key or "__none__"))
     return stmt
 
 
 def can_view(user: User, t: Ticket) -> bool:
-    if user.role == "customer":
-        return t.customer_id == user.id
     if user.role == "team_member":
         return bool(user.team_key) and t.team_key == user.team_key
     return True
@@ -76,19 +70,8 @@ def _touch_and_detail(session: Session, t: Ticket, user: User) -> dict:
     return ticket_detail(session, t, user)
 
 
-# --------------------------------------------------------------------------- create / list / read
-
-@router.post("", response_model=TicketDetail)
-def create_ticket(body: TicketCreate, background: BackgroundTasks, session: Session = Depends(get_session),
-                  user: User = Depends(require_roles("customer"))):
-    t = Ticket(customer_id=user.id, channel=body.channel.value, text=body.text.strip(), status="new", is_synthetic=False)
-    session.add(t)
-    session.commit()
-    session.refresh(t)
-    if get_settings(session)["auto_triage"]:
-        background.add_task(auto_triage_ticket, t.id)
-    return ticket_detail(session, t, user)
-
+# --------------------------------------------------------------------------- list / read
+# Tickets are created by the Telegram bot (services/telegram.py) and by admin batch uploads.
 
 @router.get("", response_model=Page[TicketListItem])
 def list_tickets(
@@ -161,27 +144,6 @@ def list_tickets(
 @router.get("/{ticket_id}", response_model=TicketDetail)
 def get_ticket(ticket_id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     return ticket_detail(session, load_ticket(session, ticket_id, user), user)
-
-
-# --------------------------------------------------------------------------- customer
-
-@router.post("/{ticket_id}/messages", response_model=TicketDetail)
-def add_message(ticket_id: int, body: MessageCreate, background: BackgroundTasks,
-                session: Session = Depends(get_session), user: User = Depends(require_roles("customer"))):
-    t = load_ticket(session, ticket_id, user)
-    session.add(Message(ticket_id=t.id, author_type="customer", author_id=user.id, author_name=user.full_name,
-                        body_md=body.body.strip()))
-    retriage = False
-    if t.status in ("resolved", "closed"):
-        before = {"status": t.status}
-        t.status = "routed" if t.team_key else "new"
-        t.resolved_at = None
-        add_decision(session, t, user, "reopen", before, {"status": t.status}, note="Customer replied")
-        retriage = t.status == "new"
-    detail = _touch_and_detail(session, t, user)
-    if retriage and get_settings(session)["auto_triage"]:
-        background.add_task(auto_triage_ticket, t.id)
-    return detail
 
 
 # --------------------------------------------------------------------------- staff actions

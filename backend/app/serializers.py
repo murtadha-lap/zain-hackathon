@@ -156,10 +156,6 @@ def batch_out(b: Batch) -> dict:
     }
 
 
-def _is_customer(viewer: User | None) -> bool:
-    return viewer is not None and viewer.role == "customer"
-
-
 def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | None = None) -> list[dict]:
     if not tickets:
         return []
@@ -172,7 +168,6 @@ def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | No
             select(Message.ticket_id, func.count(Message.id)).where(Message.ticket_id.in_(ids)).group_by(Message.ticket_id)
         ).all()
     )
-    customer_view = _is_customer(viewer)
     out = []
     for t in tickets:
         cust = users.get(t.customer_id) if t.customer_id else None
@@ -187,9 +182,9 @@ def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | No
             "priority": t.priority,
             "team_key": t.team_key,
             "team_name": teams.get(t.team_key) if t.team_key else None,
-            "confidence": None if customer_view else t.confidence,
-            "escalation_reason": None if customer_view else t.escalation_reason,
-            "flags": [] if customer_view else list(t.flags or []),
+            "confidence": t.confidence,
+            "escalation_reason": t.escalation_reason,
+            "flags": list(t.flags or []),
             "customer_name": cust.full_name if cust else None,
             "assignee_id": t.assignee_id,
             "assignee_name": assignee.full_name if assignee else None,
@@ -203,23 +198,19 @@ def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | No
 
 def ticket_detail(session: Session, t: Ticket, viewer: User) -> dict:
     base = ticket_list_items(session, [t], viewer)[0]
-    customer_view = _is_customer(viewer)
     see_raw = viewer.role in ("agent", "admin")
     cust = session.get(User, t.customer_id) if t.customer_id else None
     messages = session.exec(select(Message).where(Message.ticket_id == t.id).order_by(Message.created_at, Message.id)).all()
-    if customer_view:
-        triages, decisions = [], []
-    else:
-        triages = session.exec(select(Triage).where(Triage.ticket_id == t.id).order_by(Triage.id.desc())).all()
-        decisions = session.exec(select(Decision).where(Decision.ticket_id == t.id).order_by(Decision.id.desc())).all()
+    triages = session.exec(select(Triage).where(Triage.ticket_id == t.id).order_by(Triage.id.desc())).all()
+    decisions = session.exec(select(Decision).where(Decision.ticket_id == t.id).order_by(Decision.id.desc())).all()
     history = [triage_out(x, include_raw=see_raw) for x in triages]
     base.update({
         "text": t.text,
         "secondary_category": t.secondary_category,
         "fields": fields_out(t.fields),
-        "escalation_note": None if customer_view else t.escalation_note,
-        "draft_md": "" if customer_view else (t.draft_md or ""),
-        "ai_draft": "" if customer_view else (t.ai_draft or ""),
+        "escalation_note": t.escalation_note,
+        "draft_md": t.draft_md or "",
+        "ai_draft": t.ai_draft or "",
         "customer": {"id": cust.id, "full_name": cust.full_name, "email": cust.email} if cust else None,
         "triage": history[0] if history else None,
         "triage_history": history,

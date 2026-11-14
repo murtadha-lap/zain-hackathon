@@ -1,12 +1,12 @@
 # zain-support-pipeline
 
-Ticket triage for an Iraqi mobile-wallet support team. Customers write in Iraqi dialect (also Arabizi and English mix). A small local model reads each ticket and proposes the category, priority, transaction details and a short draft reply. **Code** checks the proposal and either routes the ticket to a team queue or escalates it to a human agent. **People approve every reply**: nothing is sent automatically, no transaction is ever touched.
+Ticket triage for an Iraqi mobile-wallet support team. Customers write to a **Telegram bot** in Iraqi dialect (also Arabizi and English mix). A small local model reads each ticket and proposes the category, priority, transaction details and a short draft reply. **Code** checks the proposal and either routes the ticket to a team queue or escalates it to a human agent. **People approve every reply**: nothing is sent automatically, no transaction is ever touched.
 
 Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
 **Dataset:** [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets) on Hugging Face: 1,200 synthetic Iraqi-dialect tickets used to train and evaluate the triage model. See [Dataset](#dataset).
 
-> **Status: MVP.** The full system runs end to end (portal → triage → checks → queues → approval → reply) with the offline **mock** model as the default. The fine-tuned Qwen3.5-4B model plugs in through vLLM without code changes; see [Use the real model](#use-the-real-model).
+> **Status: MVP.** The full system runs end to end (Telegram → triage → checks → queues → approval → reply) with the offline **mock** model as the default. The fine-tuned Qwen3.5-4B model plugs in through vLLM without code changes; see [Use the real model](#use-the-real-model).
 
 ## Contents
 
@@ -30,9 +30,10 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
 ```text
  Browser ──► Next.js frontend (shadcn/ui)  ──/api rewrite──►  FastAPI backend  ──►  PostgreSQL
-             customer portal                                  │  SQLModel + Pydantic
-             agent / team workspace                           │  pipeline: model → checks → route/escalate
-             admin console                                    ▼
+             agent / team workspace                           │  SQLModel + Pydantic
+             admin console (workflow dashboard)               │  pipeline: model → checks → route/escalate
+ Telegram bot ──► long polling inside the backend ───────────►│  (customers write here)
+                                                              ▼
                                                    model providers (one per row in Admin → Models)
                                                    • vLLM (local, OpenAI-compatible): several model ids / LoRA adapters
                                                    • Claude API (cloud, comparison only by default)
@@ -51,12 +52,13 @@ No LangChain: the plain SDKs give direct access to token logprobs (the confidenc
 
 ## What each role sees
 
+Customers do not sign in. They write to the Telegram bot and get the approved reply in the same chat ([Telegram bot](#telegram-bot)). Everyone below is staff.
+
 | role | home | what they do |
 | --- | --- | --- |
-| Customer | `/portal` | Send a request (tips for what to include, PIN warning), follow its status (Received → In review → Answered), read the approved reply, send a follow-up. Never sees model internals. |
 | Agent | `/app/inbox` | **Review queue** of tickets the model was not sure about, filterable by reason (low confidence, two problems, instruction in text, ungrounded field, …). Correct labels, route to a team, or answer. |
 | Team member | `/app/team` | Their team's queue (Transfers, Accounts, Cards, Payments, Agent network, Security, General support). Edit the draft and approve, or send the ticket back to agents. |
-| Admin | `/app/admin` | Dashboard (KPIs, daily volume, categories, confidence histogram), batches (run or upload, with evaluation against gold labels), models, users, teams and routing, threshold and settings, exports. |
+| Admin | `/app/admin` | Dashboard with the **whole workflow** (Telegram → AI triage → team or agent → answered, click a step to open its tickets), KPIs, daily volume, categories, confidence histogram), batches (run or upload, with evaluation against gold labels), models, users, teams and routing, threshold and settings, exports. |
 
 The **ticket workspace** (`/app/tickets/{id}`) is the main screen for agents and teams:
 
@@ -69,11 +71,11 @@ Ctrl+K opens a command menu (jump to a page or a ticket number); light and dark 
 
 ## How one ticket flows
 
-1. A customer submits (or an admin uploads a batch). The backend calls the default model with JSON-schema constrained output (`category` first).
+1. A customer writes to the Telegram bot (or an admin uploads a batch). The backend calls the default model with JSON-schema constrained output (`category` first).
 2. **Confidence** = probability of the category tokens from the model's logprobs, not a number the model reports about itself. The threshold is calibrated on the validation split.
 3. **Checks (code, not model):** schema valid · reference / amount / date are substrings of the ticket text (otherwise blanked) · confidence ≥ threshold · one problem only.
-4. All pass → routed to the team from the routing table, with the draft. Any fail → escalated to the agents' review queue with the reason.
-5. A person edits and approves. Every decision is stored; corrections export as training data (`/api/export/corrections.jsonl`) for the next LoRA round.
+4. All pass → the AI is sure: routed to the team from the routing table, with the draft. Any fail → the AI is not sure: escalated to the agents' review queue with the reason, and an agent decides the team or answers.
+5. A person edits and approves; the reply goes back to the customer's Telegram chat. Every decision is stored; corrections export as training data (`/api/export/corrections.jsonl`) for the next LoRA round.
 
 ## Quick start (no Docker)
 
@@ -100,16 +102,15 @@ pnpm install
 pnpm dev                               # or: pnpm build; pnpm start
 ```
 
-Open <http://localhost:3000>. The login page has four demo cards (Admin, Agent, Team, Customer): one click signs you in. The seeded accounts:
+Open <http://localhost:3000>. The login page has three demo cards (Admin, Agent, Team): one click signs you in. The seeded staff accounts:
 
 | account | password | role |
 | --- | --- | --- |
 | admin@zain.local | Admin123! | admin |
 | agent@zain.local, agent2@zain.local | Agent123! | agent |
 | transfers@zain.local (also accounts@, cards@, payments@, agent_network@, security@, general_support@) | Team123! | team member |
-| customer@zain.local, customer2@zain.local | Customer123! | customer |
 
-`python -m app.seed --reset --demo` wipes the local database and recreates this demo state; run it again whenever you want a clean start.
+The demo tickets belong to six seeded Telegram contacts (no chat linked, so approving them sends nothing). `python -m app.seed --reset --demo` wipes the local database and recreates this demo state; run it again whenever you want a clean start.
 
 ## Models
 
@@ -136,11 +137,11 @@ Set the key in the backend environment before starting it (`ANTHROPIC_API_KEY`, 
 
 ## Telegram bot
 
-Customers can write to a Telegram bot instead of the portal.
+The Telegram bot is how customers reach support: there is no customer website or customer login.
 
 1. In Telegram, open **@BotFather**, send `/newbot` and copy the token.
 2. In **Admin → Settings → Telegram bot**, paste the token and press **Save & connect**. The backend checks it with Telegram, stores it in the database and never returns it (only the last 4 characters).
-3. Each private text message to the bot becomes a `telegram` ticket for a customer account created for that chat. It is auto-triaged, checked and routed or escalated like any ticket, and the customer gets the ticket number. Messages sent while that customer has an open Telegram ticket are added to it as follow-ups; after it is resolved, the next message opens a new ticket.
+3. Each private text message to the bot becomes a `telegram` ticket owned by a Telegram contact created for that chat (role `customer`, shown as *Telegram contact*; it cannot sign in). It is auto-triaged, checked and routed or escalated like any ticket, and the customer gets the ticket number. Messages sent while that customer has an open Telegram ticket are added to it as follow-ups; after it is resolved, the next message opens a new ticket.
 4. **Approve & send** on a Telegram ticket delivers the reply to the chat. The ticket timeline shows whether delivery worked.
 
 The backend uses long polling, so no public URL or webhook is needed. Telegram allows one polling process per bot, so run a single backend process for a given token. **Receive messages** off stops new tickets; replies to existing Telegram tickets are still delivered while a token is saved.
@@ -180,7 +181,7 @@ cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 
 ```text
 backend/            FastAPI app: routers, pipeline, checks, confidence, LLM providers, seed, tests
-frontend/           Next.js app: portal, workspace, admin console, shared components
+frontend/           Next.js app: staff workspace, admin console, shared components
 data/               dataset download target (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
 docs/               api-contract.md, vllm.md
@@ -231,7 +232,7 @@ From the design brief, MVP on 8 November:
 
 - [x] Synthetic dataset with planted edge cases, test split locked
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
-- [x] Review screen, team queues, customer portal, admin console
+- [x] Review screen, team queues, Telegram bot intake, admin console with workflow view
 - [ ] Interview 2–3 support agents; confirm categories, teams and priority rules
 - [ ] Prompt-only baseline numbers for Qwen3.5-4B on the test split
 - [ ] LoRA fine-tune; calibrate the threshold on validation

@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import secrets
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -42,8 +43,16 @@ SEED_USERS = [
     ("agent@zain.local", "Agent123!", "Sara Agent", "agent", None),
     ("agent2@zain.local", "Agent123!", "Ali Agent", "agent", None),
     *[(f"{key}@zain.local", "Team123!", f"{name} member", "team_member", key) for key, name, *_ in SEED_TEAMS],
-    ("customer@zain.local", "Customer123!", "Ahmed Customer", "customer", None),
-    ("customer2@zain.local", "Customer123!", "Zainab Customer", "customer", None),
+]
+
+# Demo Telegram contacts: the people who wrote to the bot. They own the demo tickets and cannot sign in.
+DEMO_CONTACTS = [
+    (700100001, "Ahmed Kareem"),
+    (700100002, "Zainab Ali"),
+    (700100003, "Mustafa Hasan"),
+    (700100004, "Noor Abbas"),
+    (700100005, "Hussein Jabbar"),
+    (700100006, "Maryam Saad"),
 ]
 
 
@@ -82,6 +91,20 @@ def seed_users(session: Session) -> None:
     session.commit()
 
 
+def seed_demo_contacts(session: Session) -> list[int]:
+    ids = []
+    for chat_id, name in DEMO_CONTACTS:
+        email = f"tg{chat_id}@telegram.local"
+        user = session.exec(select(User).where(User.email == email)).first()
+        if user is None:
+            user = User(email=email, full_name=name, role="customer", password_hash=hash_password(secrets.token_urlsafe(24)))
+            session.add(user)
+            session.flush()
+        ids.append(user.id)
+    session.commit()
+    return ids
+
+
 def _pick_demo_rows(path: Path, n: int = 60) -> list[dict]:
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     by_cat: dict[str, list[dict]] = defaultdict(list)
@@ -104,11 +127,8 @@ def seed_demo(n: int = 60) -> int | None:
         print(f"  demo: {path} not found, skipping")
         return None
     with new_session() as s:
-        customers = [s.exec(select(User).where(User.email == e)).first() for e in ("customer@zain.local", "customer2@zain.local")]
-        if any(c is None for c in customers):
-            seed_users(s)
-            customers = [s.exec(select(User).where(User.email == e)).first() for e in ("customer@zain.local", "customer2@zain.local")]
-        cust_ids = [c.id for c in customers]
+        seed_users(s)
+        cust_ids = seed_demo_contacts(s)
         existing = s.exec(select(Ticket).where(Ticket.customer_id.in_(cust_ids), Ticket.external_id.is_not(None))).first()
         if existing:
             print("  demo: demo tickets already present, skipping import")
@@ -117,7 +137,7 @@ def seed_demo(n: int = 60) -> int | None:
         tickets = []
         for idx, r in enumerate(rows):
             created = _parse_dt(r.get("created_at")) or utcnow()
-            tickets.append(Ticket(customer_id=cust_ids[idx % 2], channel=r.get("channel", "app"), text=r["text"],
+            tickets.append(Ticket(customer_id=cust_ids[idx % len(cust_ids)], channel="telegram", text=r["text"],
                                   status="new", is_synthetic=False, external_id=r.get("id"),
                                   created_at=created, updated_at=created))
         s.add_all(tickets)

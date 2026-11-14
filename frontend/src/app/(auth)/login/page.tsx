@@ -2,8 +2,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { ArrowRight, Eye, EyeOff, Headset, Loader2, Lock, Mail, ShieldCheck, User as UserIcon, Users } from "lucide-react"
-import Link from "next/link"
+import { ArrowRight, Eye, EyeOff, Headset, Loader2, Lock, Mail, ShieldCheck, Users } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
 import { useForm } from "react-hook-form"
@@ -27,7 +26,6 @@ const DEMO = [
   { label: "Admin", hint: "Dashboard & models", icon: ShieldCheck, email: "admin@zain.local", password: "Admin123!" },
   { label: "Agent", hint: "Review queue", icon: Headset, email: "agent@zain.local", password: "Agent123!" },
   { label: "Team", hint: "Transfers queue", icon: Users, email: "transfers@zain.local", password: "Team123!" },
-  { label: "Customer", hint: "Help centre", icon: UserIcon, email: "customer@zain.local", password: "Customer123!" },
 ]
 
 function LoginForm() {
@@ -61,7 +59,7 @@ function LoginForm() {
     <div className="space-y-8">
       <div className="space-y-2">
         <h1 className="text-3xl font-semibold tracking-tight">Welcome back</h1>
-        <p className="text-muted-foreground">Sign in to your workspace or help centre.</p>
+        <p className="text-muted-foreground">Sign in to the support workspace.</p>
       </div>
 
       <Form {...form}>
@@ -133,7 +131,7 @@ function LoginForm() {
           or try a demo account
           <span className="bg-border h-px flex-1" />
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 gap-2">
           {DEMO.map((d) => {
             const loading = busy && demoEmail === d.email
             return (
@@ -164,10 +162,7 @@ function LoginForm() {
       </div>
 
       <p className="text-muted-foreground text-center text-sm">
-        New customer?{" "}
-        <Link href="/register" className="text-primary font-medium underline-offset-4 hover:underline">
-          Create an account
-        </Link>
+        Customers write to the support Telegram bot. This sign-in is for staff only.
       </p>
     </div>
   )

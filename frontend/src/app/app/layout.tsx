@@ -69,8 +69,7 @@ export default function StaffLayout({ children }: { children: React.ReactNode })
   const router = useRouter()
 
   useEffect(() => {
-    if (isError) router.replace("/login")
-    if (me?.role === "customer") router.replace("/portal")
+    if (isError || me?.role === "customer") router.replace("/login")
   }, [me, isError, router])
 
   if (isLoading || !me || me.role === "customer") {

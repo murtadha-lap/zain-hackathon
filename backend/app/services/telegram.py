@@ -201,7 +201,7 @@ async def send_ticket_reply(ticket_id: int, text: str) -> None:
             return
         link = s.exec(select(TelegramChat).where(TelegramChat.user_id == t.customer_id)).first()
         if link is None:
-            return  # a portal ticket that picked "telegram" as channel: nothing to deliver to
+            return  # demo or uploaded ticket with no linked chat: nothing to deliver to
         chat_id = link.chat_id
         token = get_tg_config(s).get("bot_token")
     error = None

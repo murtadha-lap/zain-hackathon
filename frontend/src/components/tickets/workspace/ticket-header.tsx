@@ -71,7 +71,9 @@ export function TicketHeader({
               <UserAvatar name={customerName} className="size-10" />
               <div className="min-w-0 space-y-1">
                 <p className="truncate font-medium">{customerName}</p>
-                {ticket.customer?.email ? (
+                {ticket.customer?.email?.endsWith("@telegram.local") ? (
+                  <p className="text-muted-foreground text-sm">Telegram contact. Approved replies go to their chat.</p>
+                ) : ticket.customer?.email ? (
                   <div className="flex items-center gap-1">
                     <a
                       href={`mailto:${ticket.customer.email}`}
@@ -111,7 +113,7 @@ export function TicketHeader({
           ) : (
             <span>Unassigned</span>
           )}
-          {!finished && !mine ? (
+          {!finished && !mine && me.role !== "admin" ? (
             <Button
               variant="outline"
               size="xs"

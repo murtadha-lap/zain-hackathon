@@ -30,6 +30,7 @@ import {
 } from "@/components/admin/charts"
 import { BatchProgress, BatchStatusBadge, QueryError, StatCard, StatCardSkeleton } from "@/components/admin/common"
 import { useOverview, useSettings } from "@/components/admin/queries"
+import { WorkflowFlow } from "@/components/admin/workflow"
 import { duration, percent, timeAgo } from "@/lib/format"
 import type { Batch, Overview } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -236,7 +237,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Dashboard" description="How the triage pipeline is doing: volume, escalations, confidence and batches." actions={<Actions />} />
+      <PageHeader title="Dashboard" description="The whole workflow at a glance: Telegram requests, AI routing, agent decisions and answers." actions={<Actions />} />
 
       {overview.isLoading ? (
         <DashboardSkeleton />
@@ -266,6 +267,14 @@ export default function AdminDashboardPage() {
         />
       ) : (
         <>
+          <ChartCard
+            title="Workflow"
+            description="Telegram → AI triage → team (AI sure) or agent (AI unsure) → answered"
+            info="Live tickets only (uploaded test batches are not counted). Click a step to open its tickets."
+          >
+            <WorkflowFlow w={o.workflow} />
+          </ChartCard>
+
           <Kpis o={o} threshold={threshold} />
 
           <div className="grid gap-4 lg:grid-cols-3">

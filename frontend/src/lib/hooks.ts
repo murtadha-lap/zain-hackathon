@@ -85,7 +85,7 @@ export function humanize(key: string) {
 }
 
 export const ROLE_HOME: Record<Role, string> = {
-  customer: "/portal",
+  customer: "/login", // Telegram contacts cannot sign in
   agent: "/app/inbox",
   team_member: "/app/team",
   admin: "/app/admin",

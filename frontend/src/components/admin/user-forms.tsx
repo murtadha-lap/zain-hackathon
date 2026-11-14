@@ -30,7 +30,8 @@ import { qk, useMeta, useTeams } from "@/lib/hooks"
 import type { Role, User } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-const ROLES = ["admin", "agent", "team_member", "customer"] as const
+// Staff roles only: customers are Telegram contacts created by the bot.
+const ROLES = ["admin", "agent", "team_member"] as const
 
 export const ROLE_TONE: Record<Role, string> = {
   admin: "border-primary/30 bg-primary/10 text-primary",
@@ -43,7 +44,7 @@ const ROLE_HINT: Record<Role, string> = {
   admin: "Manages models, batches, users, teams and settings.",
   agent: "Reviews escalated tickets the model wasn't sure about.",
   team_member: "Works the queue of one team.",
-  customer: "Uses the customer portal to open tickets.",
+  customer: "Wrote to the Telegram bot. Created automatically, cannot sign in.",
 }
 
 export function RoleBadge({ role }: { role: Role }) {
@@ -166,7 +167,7 @@ export function AddUserDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Add user</DialogTitle>
-          <DialogDescription>Create a staff or customer account. Share the password with them securely.</DialogDescription>
+          <DialogDescription>Create a staff account. Share the password with them securely.</DialogDescription>
         </DialogHeader>
         <AddUserForm onDone={() => onOpenChange(false)} />
       </DialogContent>
@@ -305,7 +306,8 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
     resolver: zodResolver(editSchema),
     defaultValues: {
       full_name: user.full_name,
-      role: user.role,
+      // Telegram contacts have no edit action (users page), so the role here is always a staff role.
+      role: user.role === "customer" ? "agent" : user.role,
       team_key: user.team_key ?? "",
       is_active: user.is_active,
       password: "",
