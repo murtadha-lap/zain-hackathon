@@ -1,10 +1,10 @@
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
-from sqlmodel import Session, select
+from sqlmodel import Session, delete, select, update
 
 from ..db import get_session
 from ..deps import require_admin, require_staff
-from ..models import Batch, Decision, ModelConfig, Ticket, User, utcnow
-from ..schemas import BatchCreate, BatchEstimateOut, BatchName, BatchOut, BatchTicketOut, Page
+from ..models import Batch, Decision, Message, ModelConfig, Ticket, Triage, User, utcnow
+from ..schemas import BatchCreate, BatchEstimateOut, BatchName, BatchOut, BatchTicketOut, OkResponse, Page
 from ..serializers import batch_out, batch_ticket_out
 from ..services import batches as batch_service
 from ..services.dataset import DatasetError, load_test_split
@@ -73,6 +73,25 @@ def estimate_batch(model_config_id: int, session: Session = Depends(get_session)
 @router.get("/{batch_id}", response_model=BatchOut)
 def get_batch(batch_id: int, session: Session = Depends(get_session), _=Depends(require_admin)):
     return _out(session, _get(session, batch_id), _providers(session))
+
+
+@router.delete("/{batch_id}", response_model=OkResponse)
+def delete_batch(batch_id: int, session: Session = Depends(get_session), _=Depends(require_admin)):
+    """Remove the batch and the test tickets it created (with their triages, messages and decisions).
+    Real customer tickets that an older batch re-triaged are kept; they just lose the batch tag."""
+    b = _get(session, batch_id)
+    if b.status in ("queued", "running"):
+        raise HTTPException(409, "The batch is still running. Wait for it to finish, then delete it.")
+    ids = list(session.exec(select(Ticket.id).where(in_batch(batch_id))).all())
+    if ids:
+        for table in (Message, Decision, Triage):
+            session.exec(delete(table).where(table.ticket_id.in_(ids)))
+        session.exec(delete(Ticket).where(Ticket.id.in_(ids)))
+    session.exec(update(Triage).where(Triage.batch_id == batch_id).values(batch_id=None))
+    session.exec(update(Ticket).where(Ticket.batch_id == batch_id).values(batch_id=None))
+    session.delete(b)
+    session.commit()
+    return {"ok": True}
 
 
 @router.post("", response_model=BatchOut)

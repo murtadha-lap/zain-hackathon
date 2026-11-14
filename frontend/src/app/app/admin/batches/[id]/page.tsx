@@ -1,6 +1,6 @@
 "use client"
 
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   Route,
   SearchX,
   Timer,
+  Trash2,
   ExternalLink,
   ListChecks,
   PencilLine,
@@ -26,6 +27,7 @@ import {
 import Link from "next/link"
 import { useParams, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
+import { toast } from "sonner"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -41,6 +43,7 @@ import { ChartCard, ChartCardSkeleton, TeamBars } from "@/components/admin/chart
 import {
   batchPercent,
   BatchStatusBadge,
+  ConfirmDialog,
   isBatchActive,
   DatasetBadge,
   QueryError,
@@ -48,9 +51,9 @@ import {
   StatCardSkeleton,
 } from "@/components/admin/common"
 import { useSettings } from "@/components/admin/queries"
-import { rememberSource } from "@/components/tickets/source-filter"
+import { rememberSource, useSourceFilter } from "@/components/tickets/source-filter"
 import { useTeams } from "@/lib/hooks"
-import { api, ApiError } from "@/lib/api"
+import { api, ApiError, errorMessage } from "@/lib/api"
 import { compact, dateTime, duration, ms, percent, timeAgo, usd } from "@/lib/format"
 import { qk } from "@/lib/hooks"
 import type { Batch, BatchTicket, BatchTicketFilter, Page } from "@/lib/types"
@@ -277,6 +280,22 @@ export default function BatchDetailPage() {
   })
   const batch = batchQ.data
   const active = isBatchActive(batch)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [source, setSource] = useSourceFilter()
+
+  const remove = useMutation({
+    mutationFn: () => api.delete(`/batches/${id}`),
+    onSuccess: () => {
+      toast.success("Batch deleted", { description: batch?.name })
+      if (source === `batch:${id}`) setSource("all")
+      qc.invalidateQueries({ queryKey: qk.batches })
+      qc.invalidateQueries({ queryKey: qk.overview })
+      qc.invalidateQueries({ queryKey: ["tickets"] })
+      qc.invalidateQueries({ queryKey: ["batch-names"] })
+      router.push("/app/admin/batches")
+    },
+    onError: (err) => toast.error("Couldn't delete the batch", { description: errorMessage(err) }),
+  })
 
   const itemsQ = useQuery({
     queryKey: qk.batchItems(id, { page, filter }),
@@ -355,18 +374,46 @@ export default function BatchDetailPage() {
             </>
           }
           actions={
-            <Button
-              variant="outline"
-              onClick={() => {
-                rememberSource(`batch:${batch.id}`)
-                router.push("/app/tickets")
-              }}
-            >
-              <ExternalLink className="size-4" /> Open in tickets
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  rememberSource(`batch:${batch.id}`)
+                  router.push("/app/tickets")
+                }}
+              >
+                <ExternalLink className="size-4" /> Open in tickets
+              </Button>
+              <Button
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                disabled={active}
+                title={active ? "Wait for the run to finish before deleting" : undefined}
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 className="size-4" /> Delete
+              </Button>
+            </div>
           }
         />
       </div>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={`Delete ${batch.name}?`}
+        description={
+          <p>
+            The batch and its {batch.total.toLocaleString()} test tickets are removed from every queue, with their triages, replies
+            and review history. Its numbers leave the dashboard and the model comparison. Real customer tickets are not touched. This
+            can&apos;t be undone.
+          </p>
+        }
+        confirmLabel="Delete batch"
+        icon={Trash2}
+        loading={remove.isPending}
+        onConfirm={() => remove.mutate()}
+      />
 
       {batch.error ? (
         <Alert variant="destructive">

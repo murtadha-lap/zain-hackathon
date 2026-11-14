@@ -290,6 +290,7 @@ Nothing is ever sent to a customer without a human calling `approve`.
 | GET | `/api/batches/{id}` | → `Batch` (poll every 2 s while `queued`/`running`) |
 | GET | `/api/batches/estimate?model_config_id=` | → `BatchEstimate` · 503 if the test split can't be loaded or downloaded |
 | POST | `/api/batches` | `{model_config_id, name?}` → `Batch`: one ticket per test-split row (`is_synthetic`, `batch_id`), triaged by that model in the background and routed / escalated into the real queues · 400 if the model can't run (vLLM unreachable, API key missing) |
+| DELETE | `/api/batches/{id}` | → `{ok}`: removes the batch and its test tickets (with their triages, messages, decisions); real tickets an older batch re-triaged only lose the tag · 409 while `queued`/`running` |
 | GET | `/api/batches/{id}/tickets` | query `filter` (`all`, `open`, `edited`, `wrong`, `escalated`, `failed`), `page`, `page_size` → `Page<BatchTicket>` |
 | GET | `/api/batches/names` | staff · → `{id, name, model_name, total}[]` for the source filter |
 

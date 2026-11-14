@@ -26,7 +26,7 @@ def _startup() -> None:
         for t in s.exec(select(Ticket).where(Ticket.status == "processing")).all():
             t.status = "new"
             s.add(t)
-        for b in s.exec(select(Batch).where(Batch.status == "running")).all():
+        for b in s.exec(select(Batch).where(Batch.status.in_(("queued", "running")))).all():
             b.status, b.error, b.finished_at = "failed", "Server restarted while the batch was running", utcnow()
             s.add(b)
         s.commit()

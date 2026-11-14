@@ -293,6 +293,16 @@ def test_batch_tickets_go_to_the_real_queues_and_filter_apart(client, login, tmp
     # 'Triage waiting' never picks up batch tickets
     assert admin.post("/api/tickets/triage-waiting").json() == {"queued": 0}
 
+    # deleting the batch removes its test tickets and leaves the real customer ticket alone
+    assert agent.delete(f"/api/batches/{bid}").status_code == 403
+    assert admin.delete(f"/api/batches/{bid}").json() == {"ok": True}
+    assert admin.get(f"/api/batches/{bid}").status_code == 404
+    assert admin.get(f"/api/tickets/{first['id']}").status_code == 404
+    assert admin.get("/api/tickets").json()["total"] == 1
+    assert admin.get("/api/batches/names").json() == []
+    assert admin.get("/api/stats/overview", params={"source": "batch"}).json()["tickets_total"] == 0
+    assert admin.delete(f"/api/batches/{bid}").status_code == 404
+
 
 def test_batch_refuses_a_model_that_cannot_run(client, login):
     down = ModelConfig(name="Local", provider="vllm", model_id="x", base_url="http://127.0.0.1:9/v1")

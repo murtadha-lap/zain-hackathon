@@ -394,11 +394,9 @@ From the design brief, MVP on 8 November:
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
 - [x] Review screen, team queues, Telegram bot intake, admin console
 - [x] Live model order with fallback; batches in the real queues with cost and a human-edit metric to compare models
-- [ ] Interview 2–3 support agents; confirm categories, teams and priority rules
 - [ ] Prompt-only baseline numbers for Qwen3.5-4B on the test split
 - [ ] LoRA fine-tune; calibrate the threshold on validation
 - [ ] Final comparison: prompt-only vs fine-tuned vs cloud, with 95% bootstrap intervals
-- [ ] 50 human-written tickets and injection tests
 - [ ] Stretch: weekly pattern report; GRPO/DAPO with code-computed rewards
 
 ## Disclosure: models, tools, data, AI assistants
