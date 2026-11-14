@@ -7,7 +7,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from .enums import CLOUD_PROVIDERS, PROVIDER_PRESETS
-from .models import Batch, BatchItem, Decision, Message, ModelConfig, Team, Ticket, Triage, User
+from .models import Batch, Decision, Message, ModelConfig, Team, Ticket, Triage, User
 from .services.pipeline import as_utc, ticket_ref
 from .services.pricing import is_local, prices_for_row
 from .services.routing import team_names
@@ -132,12 +132,14 @@ def decision_out(d: Decision) -> dict:
         "before": d.before,
         "after": d.after,
         "draft_edited": d.draft_edited,
+        "edit_ratio": d.edit_ratio,
+        "model_name": d.model_name,
         "note": d.note or "",
         "created_at": as_utc(d.created_at),
     }
 
 
-def batch_out(b: Batch, provider: str | None = None) -> dict:
+def batch_out(b: Batch, provider: str | None = None, human: dict | None = None) -> dict:
     started, finished = as_utc(b.started_at), as_utc(b.finished_at)
     duration = round((finished - started).total_seconds(), 2) if started and finished else None
     return {
@@ -164,6 +166,8 @@ def batch_out(b: Batch, provider: str | None = None) -> dict:
         "est_cost_usd": b.est_cost_usd,
         "latency_p50_ms": b.latency_p50_ms,
         "latency_p95_ms": b.latency_p95_ms,
+        "human": human or {"tickets": 0, "handled": 0, "open": 0, "replies": 0, "unedited_rate": None,
+                           "avg_edit_ratio": None, "relabel_rate": None, "median_handle_s": None},
         "error": b.error,
         "created_by_name": b.created_by_name,
         "created_at": as_utc(b.created_at),
@@ -185,6 +189,8 @@ def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | No
             select(Message.ticket_id, func.count(Message.id)).where(Message.ticket_id.in_(ids)).group_by(Message.ticket_id)
         ).all()
     )
+    bids = {t.batch_id for t in tickets if t.batch_id and t.is_synthetic}
+    batch_names = dict(session.exec(select(Batch.id, Batch.name).where(Batch.id.in_(bids))).all()) if bids else {}
     out = []
     for t in tickets:
         cust = users.get(t.customer_id) if t.customer_id else None
@@ -206,6 +212,9 @@ def ticket_list_items(session: Session, tickets: list[Ticket], viewer: User | No
             "assignee_id": t.assignee_id,
             "assignee_name": assignee.full_name if assignee else None,
             "is_synthetic": t.is_synthetic,
+            # only tickets a batch created; real tickets an older batch re-triaged stay plain
+            "batch_id": t.batch_id if t.is_synthetic else None,
+            "batch_name": batch_names.get(t.batch_id) if t.batch_id and t.is_synthetic else None,
             "message_count": int(counts.get(t.id, 0)),
             "created_at": as_utc(t.created_at),
             "updated_at": as_utc(t.updated_at),
@@ -241,29 +250,27 @@ def ticket_detail(session: Session, t: Ticket, viewer: User) -> dict:
     return base
 
 
-def batch_item_out(i: BatchItem) -> dict:
-    gold = i.gold or {}
+def batch_ticket_out(t: Ticket, tr: Triage | None, approve: Decision | None, team_key: str | None,
+                     cost: float | None) -> dict:
+    gold = t.gold or {}
+    answered = tr is not None and not tr.error
     return {
-        "id": i.id,
-        "external_id": i.external_id,
-        "text": i.text,
-        "status": i.status,
+        "id": t.id,
+        "ref": ticket_ref(t.id),
+        "text": t.text,
+        "status": t.status,
         "gold_category": gold.get("category"),
         "gold_escalate": gold.get("escalate") if "escalate" in gold else None,
-        "category": i.category,
-        "secondary_category": i.secondary_category,
-        "priority": i.priority,
-        "fields": fields_out(i.fields) if i.fields else None,
-        "flags": list(i.flags or []),
-        "confidence": i.confidence,
-        "decision": i.decision,
-        "escalation_reason": i.escalation_reason,
-        "team_key": i.team_key,
-        "correct": (i.category == gold.get("category")) if i.status == "done" and gold.get("category") else None,
-        "latency_ms": i.latency_ms,
-        "tokens_in": i.tokens_in,
-        "tokens_out": i.tokens_out,
-        "cost_usd": i.cost_usd,
-        "error": i.error,
+        "category": tr.category if tr else None,
+        "confidence": tr.confidence if tr else None,
+        "decision": tr.decision if tr else None,
+        "escalation_reason": tr.escalation_reason if tr else None,
+        "team_key": team_key,
+        "correct": (tr.category == gold.get("category")) if answered and gold.get("category") else None,
+        "error": tr.error if tr else None,
+        "latency_ms": tr.latency_ms if tr else None,
+        "cost_usd": cost,
+        "final_category": t.category,
+        "edit_ratio": approve.edit_ratio if approve else None,
+        "approved_by": approve.user_name if approve else None,
     }
-

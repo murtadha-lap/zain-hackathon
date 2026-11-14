@@ -20,6 +20,7 @@ import {
 import { useMe } from "@/lib/hooks"
 import type { TicketListItem } from "@/lib/types"
 import { cn } from "@/lib/utils"
+import { BatchBadge } from "@/components/tickets/source-filter"
 
 interface Props {
   tickets: TicketListItem[] | undefined
@@ -108,7 +109,7 @@ export function QueueList({
                     </Tooltip>
                   ) : null}
                   <FlagList flags={t.flags} />
-                  {t.is_synthetic ? <SyntheticBadge /> : null}
+                  {t.batch_id ? <BatchBadge id={t.batch_id} name={t.batch_name} /> : t.is_synthetic ? <SyntheticBadge /> : null}
                 </div>
               </div>
 

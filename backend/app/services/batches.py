@@ -1,23 +1,31 @@
-"""Evaluation batches: one chosen model over the dataset's locked test split.
+"""Batches: one chosen model over the dataset's locked test split, inside the real system.
 
-A batch never touches live tickets or queues. Each test row is a BatchItem; the model's answer, the checks'
-decision, tokens, latency and cost are stored on it. In-process asyncio with Semaphore(batch_concurrency).
+Each test row becomes a real ticket (is_synthetic, tagged with batch_id) that is triaged by the batch's model
+and then routed to a team queue or escalated to the agents, like a Telegram ticket. People then approve the
+draft as is or edit it, so the batch also measures how much human work each model's drafts need. Batch
+tickets have no Telegram chat: approving them sends nothing. Filters (source / batch) keep them apart from
+real customers in every queue and on the dashboard.
+
+Model-side numbers (accuracy vs gold, tokens, cost, latency) come from the triages tagged with the batch;
+the human-side numbers (edit size, label fixes) come from services/review_stats.py.
 """
 from __future__ import annotations
 
 import asyncio
+import os
 import statistics
 from collections import Counter
 
+import httpx
 from sqlalchemy import func
 from sqlmodel import Session, select
 
 from ..db import new_session
-from ..llm.base import ProviderConfig
+from ..enums import PROVIDER_PRESETS
 from ..logging_utils import get_logger, mask_pii
-from ..models import Batch, BatchItem, ModelConfig, Triage, utcnow
+from ..models import Batch, ModelConfig, Ticket, Triage, utcnow
 from .evaluation import EvalItem, compute_eval
-from .pipeline import render_prompt, run_triage
+from .pipeline import PipelineError, render_prompt, triage_ticket
 from .pricing import cost_usd, is_local, prices_for_row
 from .routing import get_settings, route_for
 
@@ -29,20 +37,29 @@ CHARS_PER_TOKEN = 3.0
 ROUGH_TOKENS_OUT = 350
 
 
+def model_problem(model: ModelConfig) -> str | None:
+    """Why the model can't run right now (checked before creating 200 tickets), or None."""
+    if model.provider == "vllm":
+        url = (model.base_url or "").rstrip("/") + "/models"
+        try:
+            httpx.get(url, timeout=3.0)
+        except httpx.HTTPError:
+            return f"The vLLM server for '{model.name}' is not reachable at {model.base_url}. Start it first (docs/vllm.md)."
+        return None
+    default_env = "ANTHROPIC_API_KEY" if model.provider == "anthropic" else PROVIDER_PRESETS.get(model.provider, (None, None))[1]
+    env = model.api_key_env or default_env
+    if env and not os.environ.get(env):
+        return f"{env} is not set on the server, so '{model.name}' can't be called."
+    return None
+
+
 def estimate(session: Session, model: ModelConfig, rows: list) -> dict:
-    """Expected tokens and cost for running `model` over `rows`."""
+    """Expected tokens and cost for running `model` over `rows`, from its past calls when there are some."""
     prices = prices_for_row(model)
-    past_in, past_out = session.exec(
+    avg_in, avg_out = session.exec(
         select(func.avg(Triage.tokens_in), func.avg(Triage.tokens_out))
         .where(Triage.model_config_id == model.id, Triage.tokens_in.is_not(None))
     ).one()
-    item_in, item_out = session.exec(
-        select(func.avg(BatchItem.tokens_in), func.avg(BatchItem.tokens_out))
-        .join(Batch, Batch.id == BatchItem.batch_id)
-        .where(Batch.model_config_id == model.id, BatchItem.tokens_in.is_not(None))
-    ).one()
-    avg_in = item_in or past_in
-    avg_out = item_out or past_out
     if avg_in:
         basis = "history"
         tin, tout = int(round(avg_in)), int(round(avg_out or ROUGH_TOKENS_OUT))
@@ -53,7 +70,6 @@ def estimate(session: Session, model: ModelConfig, rows: list) -> dict:
         avg_text = (sum(len(r.text) for r in rows) / len(rows)) if rows else 0
         tin, tout = int((system_chars + avg_text) / CHARS_PER_TOKEN), ROUGH_TOKENS_OUT
     n = len(rows)
-    est = cost_usd(prices, tin * n, tout * n)
     return {
         "items": n,
         "is_free": is_local(model.provider),
@@ -62,7 +78,7 @@ def estimate(session: Session, model: ModelConfig, rows: list) -> dict:
         "tokens_in_per_item": tin,
         "tokens_out_per_item": tout,
         "basis": basis,
-        "est_cost_usd": est,
+        "est_cost_usd": cost_usd(prices, tin * n, tout * n),
     }
 
 
@@ -71,14 +87,6 @@ async def run_batch(batch_id: int) -> None:
         batch = s.get(Batch, batch_id)
         if batch is None:
             return
-        model = s.get(ModelConfig, batch.model_config_id)
-        if model is None:
-            batch.status, batch.error, batch.finished_at = "failed", "model was deleted", utcnow()
-            s.add(batch)
-            s.commit()
-            return
-        cfg = ProviderConfig.from_row(model)
-        prices = prices_for_row(model)
         settings = get_settings(s)
         batch.status = "running"
         batch.started_at = utcnow()
@@ -86,48 +94,37 @@ async def run_batch(batch_id: int) -> None:
         batch.error = None
         s.add(batch)
         s.commit()
-        item_ids = list(s.exec(select(BatchItem.id).where(BatchItem.batch_id == batch_id).order_by(BatchItem.id)).all())
+        ticket_ids = list(batch.ticket_ids or [])
+        model_config_id = batch.model_config_id
     sem = asyncio.Semaphore(max(1, int(settings.get("batch_concurrency", 8))))
+    errors: Counter = Counter()
 
-    async def one(item_id: int) -> None:
-        with new_session() as s:
-            item = s.get(BatchItem, item_id)
-            text, created_at = item.text, item.ticket_created_at
-        comp, error = None, None
+    async def one(tid: int) -> None:
+        outcome = None
         async with sem:
             try:
-                comp = await run_triage(cfg, text, created_at, settings)
-            except Exception as e:  # configuration problem (prompt) or provider bug: keep the batch going
-                error = f"{type(e).__name__}: {e}"[:500]
-                log.warning(mask_pii(f"batch {batch_id}: item {item_id} failed: {error}"))
-        # sync DB writes with no await in between: no race between coroutines on the event loop
-        with new_session() as s:
-            item = s.get(BatchItem, item_id)
-            b = s.get(Batch, batch_id)
+                outcome = await triage_ticket(tid, model_config_id, batch_id=batch_id)
+            except PipelineError as e:
+                errors[str(e)[:160]] += 1
+            except Exception as e:  # keep the batch going
+                errors[f"{type(e).__name__}: {e}"[:160]] += 1
+                log.exception(mask_pii(f"batch {batch_id}: ticket {tid} failed"))
+        # sync DB update with no await in between: no race between coroutines on the event loop
+        with new_session() as s2:
+            b = s2.get(Batch, batch_id)
             b.processed += 1
-            if comp is None or comp.error:
-                item.status = "failed"
-                item.error = error or comp.error
-                b.failed += 1
+            if outcome is None or outcome.escalation_reason == "model_error":
+                b.failed += 1  # no usable answer: the ticket sits with the agents as 'model error'
+            elif outcome.decision == "routed":
+                b.routed += 1
             else:
-                item.status = "done"
-                b.routed += comp.decision == "routed"
-                b.escalated += comp.decision == "escalated"
-            if comp is not None:
-                item.category, item.secondary_category, item.priority = comp.category, comp.secondary_category, comp.priority
-                item.fields, item.raw_fields, item.flags = comp.fields, comp.raw_fields, comp.flags
-                item.confidence, item.decision, item.escalation_reason = comp.confidence, comp.decision, comp.escalation_reason
-                item.team_key = route_for(s, comp.category)[0] if comp.decision == "routed" else None
-                item.draft_reply = comp.draft_reply
-                item.latency_ms, item.tokens_in, item.tokens_out = comp.latency_ms, comp.tokens_in, comp.tokens_out
-                item.cost_usd = cost_usd(prices, comp.tokens_in, comp.tokens_out)
-            s.add(item)
-            s.add(b)
-            s.commit()
+                b.escalated += 1
+            s2.add(b)
+            s2.commit()
 
     try:
-        await asyncio.gather(*(one(i) for i in item_ids))
-        finalize_batch(batch_id)
+        await asyncio.gather(*(one(t) for t in ticket_ids))
+        finalize_batch(batch_id, errors)
     except Exception as e:  # pragma: no cover
         log.exception(f"batch {batch_id} crashed")
         with new_session() as s:
@@ -139,55 +136,61 @@ async def run_batch(batch_id: int) -> None:
             s.commit()
 
 
-def _percentile(values: list[int], q: float) -> int | None:
+def _percentile(values: list[int], q: int) -> int | None:
     if not values:
         return None
     if len(values) == 1:
         return values[0]
-    return int(round(statistics.quantiles(values, n=100, method="inclusive")[int(q) - 1]))
+    return int(round(statistics.quantiles(values, n=100, method="inclusive")[q - 1]))
 
 
-def finalize_batch(batch_id: int) -> None:
+def batch_triages(session: Session, batch_id: int) -> dict[int, Triage]:
+    """The batch model's answer per ticket (later re-triages by people are not the batch's answer)."""
+    latest: dict[int, Triage] = {}
+    for tr in session.exec(select(Triage).where(Triage.batch_id == batch_id).order_by(Triage.id)).all():
+        latest[tr.ticket_id] = tr
+    return latest
+
+
+def finalize_batch(batch_id: int, errors: Counter | None = None) -> None:
     with new_session() as s:
         b = s.get(Batch, batch_id)
         model = s.get(ModelConfig, b.model_config_id)
-        items = s.exec(select(BatchItem).where(BatchItem.batch_id == batch_id)).all()
+        prices = prices_for_row(model) if model else None
+        triages = batch_triages(s, batch_id)
+        ids = list(triages)
+        tickets = {t.id: t for t in s.exec(select(Ticket).where(Ticket.id.in_(ids))).all()} if ids else {}
 
         per_team: Counter = Counter()
         reasons: Counter = Counter()
-        errors: Counter = Counter()
+        model_errors: Counter = Counter(errors or {})
         confs, latencies, evals = [], [], []
         tin = tout = 0
-        cost = 0.0
-        cost_known = model is not None and prices_for_row(model) is not None
-        for i in items:
-            if i.status == "failed":
-                errors[(i.error or "model error")[:160]] += 1
-            elif i.decision == "routed":
-                per_team[i.team_key or "unrouted"] += 1
-            elif i.escalation_reason:
-                reasons[i.escalation_reason] += 1
-            if i.confidence is not None:
-                confs.append(i.confidence)
-            if i.latency_ms is not None:
-                latencies.append(i.latency_ms)
-            tin += i.tokens_in or 0
-            tout += i.tokens_out or 0
-            cost += i.cost_usd or 0.0
-            if i.gold:
-                evals.append(EvalItem(
-                    text=i.text, gold=i.gold, pred_category=i.category, pred_fields=i.fields,
-                    raw_fields=i.raw_fields, escalated=i.status == "failed" or i.decision == "escalated",
-                ))
+        for tid, tr in triages.items():
+            if tr.error:
+                model_errors[tr.error[:160]] += 1
+            elif tr.decision == "routed":
+                per_team[route_for(s, tr.category)[0] or "unrouted"] += 1
+            elif tr.escalation_reason:
+                reasons[tr.escalation_reason] += 1
+            if tr.confidence is not None:
+                confs.append(tr.confidence)
+            latencies.append(tr.latency_ms)
+            tin += tr.tokens_in or 0
+            tout += tr.tokens_out or 0
+            t = tickets.get(tid)
+            if t is not None and t.gold:
+                evals.append(EvalItem(text=t.text, gold=t.gold, pred_category=tr.category, pred_fields=tr.fields,
+                                      raw_fields=tr.raw_fields, escalated=tr.decision == "escalated"))
         b.per_team = dict(per_team)
         b.escalation_reasons = dict(reasons)
         b.avg_confidence = round(sum(confs) / len(confs), 4) if confs else None
         b.eval = compute_eval(evals)
         b.tokens_in, b.tokens_out = tin, tout
-        b.cost_usd = round(cost, 6) if cost_known else None
+        b.cost_usd = cost_usd(prices, tin, tout)
         b.latency_p50_ms = _percentile(latencies, 50)
         b.latency_p95_ms = _percentile(latencies, 95)
-        b.error = "; ".join(f"{n} item(s): {msg}" for msg, n in errors.most_common(3)) or None
+        b.error = "; ".join(f"{n} ticket(s): {msg}" for msg, n in model_errors.most_common(3)) or None
         b.status = "failed" if b.total and b.failed >= b.total else "completed"
         b.finished_at = utcnow()
         s.add(b)

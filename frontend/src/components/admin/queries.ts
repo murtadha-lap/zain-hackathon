@@ -5,6 +5,7 @@ import { api } from "@/lib/api"
 import { qk } from "@/lib/hooks"
 import type { Batch, ModelConfig, Overview, RoutingRule, Settings } from "@/lib/types"
 import { isBatchActive } from "@/components/admin/common"
+import { sourceQuery, type SourceValue } from "@/components/tickets/source-filter"
 
 export function useModels() {
   return useQuery({
@@ -22,10 +23,11 @@ export function useSettings() {
   })
 }
 
-export function useOverview() {
+/** Dashboard numbers; scope = all data, real customers, all batches, or one batch. */
+export function useOverview(scope: SourceValue = "all") {
   return useQuery({
-    queryKey: qk.overview,
-    queryFn: () => api.get<Overview>("/stats/overview"),
+    queryKey: [...qk.overview, scope],
+    queryFn: () => api.get<Overview>("/stats/overview", sourceQuery(scope)),
     refetchInterval: (q) => (q.state.data?.recent_batches.some(isBatchActive) ? 5_000 : 60_000),
   })
 }

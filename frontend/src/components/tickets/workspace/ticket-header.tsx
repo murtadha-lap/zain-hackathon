@@ -8,6 +8,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ChannelBadge, PriorityBadge, StatusBadge } from "@/components/shared/badges"
 import { UserAvatar } from "@/components/shell/user-menu"
 import { isFinished } from "@/components/tickets/lib"
+import { BatchBadge } from "@/components/tickets/source-filter"
 import { CopyButton, SyntheticBadge, TimeAgo, useAssign } from "@/components/tickets/ticket-bits"
 import type { TicketDetail, User } from "@/lib/types"
 
@@ -45,7 +46,11 @@ export function TicketHeader({
         <div className="flex flex-wrap items-center gap-1.5">
           <StatusBadge status={ticket.status} />
           <PriorityBadge priority={ticket.priority} />
-          {ticket.is_synthetic ? <SyntheticBadge /> : null}
+          {ticket.batch_id ? (
+            <BatchBadge id={ticket.batch_id} name={ticket.batch_name} link={me.role === "admin"} />
+          ) : ticket.is_synthetic ? (
+            <SyntheticBadge />
+          ) : null}
         </div>
       </div>
 

@@ -26,8 +26,8 @@ import { qk } from "@/lib/hooks"
 import type { Batch, BatchEstimate } from "@/lib/types"
 
 /**
- * New evaluation batch: one model over the dataset's locked test split. It never touches live tickets,
- * so the live fallback order plays no part here.
+ * New batch: one model over the dataset's locked test split (no live fallback order). Its tickets go into the
+ * real queues, tagged with the batch, so people finish them and their edits can be compared across models.
  */
 export function NewBatchDialog({ trigger }: { trigger: React.ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -38,7 +38,8 @@ export function NewBatchDialog({ trigger }: { trigger: React.ReactNode }) {
         <DialogHeader>
           <DialogTitle>New batch</DialogTitle>
           <DialogDescription>
-            Run one model over the test split and score it against the gold labels. Live tickets and queues are not touched.
+            Run one model over the test split. Each row becomes a ticket in the real queues, tagged with this batch, so agents and
+            team members can finish it. Nothing is sent to anyone; filter by the batch to keep it apart.
           </DialogDescription>
         </DialogHeader>
         <NewBatchForm onDone={() => setOpen(false)} />

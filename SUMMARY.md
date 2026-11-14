@@ -17,7 +17,7 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 | Customer (no login) | Writes to the Telegram bot, gets the approved reply in the chat |
 | Agent | Reviews tickets the model was unsure about |
 | Team member | Edits and approves replies for their team |
-| Admin | Dashboard, batches, models, users, routing, settings (incl. Telegram bot), exports |
+| Admin | Watches the flow: dashboard by source (real customers or batches), batches, models and live order, users, routing, settings (system prompt, Telegram bot), exports |
 
 ## Dataset and training
 
@@ -30,7 +30,7 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 
 ## Stack
 
-Next.js 15 frontend · FastAPI backend · SQLite/PostgreSQL · models: local vLLM Qwen + LoRA in a priority order with fallback, or Claude API; batches score one model on the test split with cost · Telegram Bot API.
+Next.js 15 frontend · FastAPI backend · SQLite/PostgreSQL · models: local vLLM Qwen + LoRA in a priority order with fallback, or cloud (Claude, Google Gemini, Groq, OpenRouter); batches put one model's test-split tickets into the real queues and measure accuracy, cost and how much people edit each reply · Telegram Bot API.
 
 ## Run
 

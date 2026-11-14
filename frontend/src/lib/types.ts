@@ -221,6 +221,10 @@ export interface Decision {
   before: Record<string, unknown> | null
   after: Record<string, unknown> | null
   draft_edited: boolean | null
+  /** approve: 0 = AI draft sent as is, 1 = rewritten */
+  edit_ratio: number | null
+  /** approve / relabel: the model whose draft the person worked on */
+  model_name: string | null
   note: string
   created_at: string
 }
@@ -242,6 +246,8 @@ export interface TicketListItem {
   assignee_id: number | null
   assignee_name: string | null
   is_synthetic: boolean
+  batch_id: number | null
+  batch_name: string | null
   message_count: number
   created_at: string
   updated_at: string
@@ -311,6 +317,8 @@ export interface Batch {
   est_cost_usd: number | null
   latency_p50_ms: number | null
   latency_p95_ms: number | null
+  /** What people did with the batch's tickets in the queues. */
+  human: HumanStats
   error: string | null
   created_by_name: string
   created_at: string
@@ -330,31 +338,63 @@ export interface BatchEstimate {
   est_cost_usd: number | null
 }
 
-export interface BatchItem {
+export interface HumanStats {
+  tickets: number
+  handled: number
+  open: number
+  /** Approved replies. */
+  replies: number
+  /** Share of replies sent exactly as the AI wrote them. */
+  unedited_rate: number | null
+  /** Mean edit size per reply: 0 = sent as is, 1 = rewritten. */
+  avg_edit_ratio: number | null
+  /** Share of replied tickets whose labels a person corrected. */
+  relabel_rate: number | null
+  /** AI triage to approved reply. */
+  median_handle_s: number | null
+}
+
+export interface ModelCompareRow {
+  model_name: string
+  tickets: number
+  escalation_rate: number | null
+  avg_confidence: number | null
+  replies: number
+  unedited_rate: number | null
+  avg_edit_ratio: number | null
+  relabel_rate: number | null
+}
+
+export interface BatchName {
   id: number
-  external_id: string | null
+  name: string
+  model_name: string
+  total: number
+}
+
+/** A batch ticket: gold label, the batch model's answer, and what people did with it. */
+export interface BatchTicket {
+  id: number
+  ref: string
   text: string
-  status: "pending" | "done" | "failed"
+  status: TicketStatus
   gold_category: Category | null
   gold_escalate: boolean | null
   category: Category | null
-  secondary_category: Category | null
-  priority: Priority | null
-  fields: ExtractedFields | null
-  flags: Flag[]
   confidence: number | null
   decision: "routed" | "escalated" | null
   escalation_reason: EscalationReason | null
   team_key: string | null
   correct: boolean | null
-  latency_ms: number | null
-  tokens_in: number | null
-  tokens_out: number | null
-  cost_usd: number | null
   error: string | null
+  latency_ms: number | null
+  cost_usd: number | null
+  final_category: Category | null
+  edit_ratio: number | null
+  approved_by: string | null
 }
 
-export type BatchItemFilter = "all" | "wrong" | "escalated" | "failed"
+export type BatchTicketFilter = "all" | "wrong" | "escalated" | "failed" | "edited" | "open"
 
 export interface Overview {
   tickets_total: number
@@ -370,6 +410,12 @@ export interface Overview {
   daily: { date: string; created: number; resolved: number; escalated: number }[]
   confidence_histogram: { bucket: string; count: number }[]
   recent_batches: Batch[]
+  /** all | live | batch | batch:<id> */
+  scope: string
+  human: HumanStats
+  models: ModelCompareRow[]
+  /** Real customer tickets still waiting for AI triage. */
+  live_waiting: number
 }
 
 export interface MyStats {

@@ -8,9 +8,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Switch } from "@/components/ui/switch"
 import { CategoryBadge, PriorityBadge, StatusBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
@@ -18,6 +16,7 @@ import { EmptyState, PageHeader, PageSkeleton } from "@/components/shared/page"
 import { UserAvatar } from "@/components/shell/user-menu"
 import { ticketHref, useDebounced, useThreshold } from "@/components/tickets/lib"
 import { MultiSelect } from "@/components/tickets/multi-select"
+import { BatchBadge, SourceFilter, sourceQuery, useSourceFilter } from "@/components/tickets/source-filter"
 import { AssignToMeButton, SyntheticBadge, TimeAgo } from "@/components/tickets/ticket-bits"
 import { api } from "@/lib/api"
 import { qk, useMe, useMeta, useTeams } from "@/lib/hooks"
@@ -32,7 +31,7 @@ const SORTS = [
   { value: "confidence", label: "Lowest confidence" },
 ]
 
-const FILTER_KEYS = ["q", "status", "category", "priority", "team_key", "escalation_reason", "is_synthetic"] as const
+const FILTER_KEYS = ["q", "status", "category", "priority", "team_key", "escalation_reason"] as const
 
 export default function TicketsPage() {
   return (
@@ -76,6 +75,7 @@ function TicketsList() {
   const statuses = useMemo(() => (params.get("status") ?? "").split(",").filter(Boolean), [params])
   const page = Math.max(1, Number(params.get("page")) || 1)
   const sort = params.get("sort") ?? "-created_at"
+  const [source, setSource] = useSourceFilter()
 
   const setParams = useCallback(
     (patch: Record<string, string | null>, resetPage = true) => {
@@ -111,13 +111,13 @@ function TicketsList() {
       priority: params.get("priority") ?? undefined,
       team_key: params.get("team_key") ?? undefined,
       escalation_reason: params.get("escalation_reason") ?? undefined,
-      is_synthetic: params.get("is_synthetic") === "true" ? true : undefined,
+      ...sourceQuery(source),
       assignee,
       sort,
       page,
       page_size: PAGE_SIZE,
     }),
-    [params, assignee, sort, page],
+    [params, assignee, sort, page, source],
   )
 
   const { data, isLoading } = useQuery({
@@ -141,7 +141,11 @@ function TicketsList() {
         cell: ({ row }) => (
           <div className="space-y-1">
             <div className="font-mono text-xs font-medium">{row.original.ref}</div>
-            {row.original.is_synthetic ? <SyntheticBadge className="h-5" /> : null}
+            {row.original.batch_id ? (
+              <BatchBadge id={row.original.batch_id} name={row.original.batch_name} className="h-5" />
+            ) : row.original.is_synthetic ? (
+              <SyntheticBadge className="h-5" />
+            ) : null}
           </div>
         ),
       },
@@ -263,17 +267,14 @@ function TicketsList() {
           options={(meta?.escalation_reasons ?? []).map((r) => ({ value: r.key, label: r.label }))}
           onChange={(v) => setParams({ escalation_reason: v })}
         />
-        <div className="flex h-9 items-center gap-2 rounded-md border px-3">
-          <Switch
-            id="synthetic-only"
-            size="sm"
-            checked={params.get("is_synthetic") === "true"}
-            onCheckedChange={(v) => setParams({ is_synthetic: v ? "true" : null })}
-          />
-          <Label htmlFor="synthetic-only" className="text-sm font-normal whitespace-nowrap">
-            Synthetic only
-          </Label>
-        </div>
+        <SourceFilter
+          value={source}
+          onChange={(v) => {
+            setSource(v)
+            setParams({}, true)
+          }}
+          className="sm:w-56"
+        />
         {activeFilters ? (
           <Button variant="ghost" size="sm" className="h-9" onClick={clearFilters}>
             <FilterX /> Clear filters

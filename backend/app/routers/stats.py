@@ -2,7 +2,7 @@ import statistics
 from collections import Counter
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlmodel import Session, select
 
@@ -13,13 +13,31 @@ from ..models import Batch, Decision, ModelConfig, Ticket, Triage, User, utcnow
 from ..schemas import MyStatsOut, OverviewOut
 from ..serializers import batch_out
 from ..services.pipeline import as_utc
+from ..services.review_stats import entered_at, handle_seconds, human_stats, in_batch, model_comparison
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
 
 @router.get("/overview", response_model=OverviewOut)
-def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
-    tickets = session.exec(select(Ticket)).all()
+def overview(source: str = "all", batch_id: int | None = None, session: Session = Depends(get_session),
+             _=Depends(require_admin)):
+    """Dashboard numbers for a scope: all, live (real customers), batch (every batch), or one batch_id."""
+    stmt = select(Ticket)
+    if batch_id is not None:
+        stmt = stmt.where(in_batch(batch_id))
+        scope = f"batch:{batch_id}"
+    elif source == "live":
+        stmt = stmt.where(Ticket.is_synthetic == False)  # noqa: E712
+        scope = "live"
+    elif source == "batch":
+        stmt = stmt.where(Ticket.is_synthetic == True)  # noqa: E712
+        scope = "batch"
+    elif source == "all":
+        scope = "all"
+    else:
+        raise HTTPException(400, "source must be 'all', 'live' or 'batch'")
+    tickets = session.exec(stmt).all()
+    ids = [t.id for t in tickets]
     total = len(tickets)
     by_status = {k: 0 for k in STATUS_LABELS}
     by_category = {k: 0 for k in CATEGORIES}
@@ -43,7 +61,9 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
     escalated_n = sum(1 for tr in triaged if tr.decision == "escalated")
     escalation_rate = round(escalated_n / len(triaged), 4) if triaged else 0.0
 
-    relabelled = set(session.exec(select(Decision.ticket_id).where(Decision.action == "relabel")).all())
+    relabelled = set(session.exec(
+        select(Decision.ticket_id).where(Decision.action == "relabel", Decision.ticket_id.in_(ids))
+    ).all()) if ids else set()
     auto_routed_resolved = [
         t for t in tickets
         if t.status == "resolved" and t.latest_triage_id in latest and latest[t.latest_triage_id].decision == "routed"
@@ -53,24 +73,23 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
         if auto_routed_resolved else None
     )
 
-    approves = session.exec(select(Decision).where(Decision.action == "approve")).all()
-    unedited_rate = round(sum(1 for d in approves if d.draft_edited is False) / len(approves), 4) if approves else None
+    human = human_stats(session, list(tickets))
 
-    res_times = [
-        (as_utc(t.resolved_at) - as_utc(t.created_at)).total_seconds()
-        for t in tickets if t.resolved_at and t.status == "resolved"
-    ]
+    res_times = [d for t in tickets if (d := handle_seconds(t)) is not None]
     median_resolution = round(statistics.median(res_times), 1) if res_times else None
 
     today = utcnow().date()
     days = [today - timedelta(days=i) for i in range(13, -1, -1)]
     created_c, resolved_c, escalated_c = Counter(), Counter(), Counter()
     for t in tickets:
-        created_c[as_utc(t.created_at).date()] += 1
+        created_c[entered_at(t).date()] += 1
         if t.resolved_at:
             resolved_c[as_utc(t.resolved_at).date()] += 1
     since = utcnow() - timedelta(days=15)
-    for tr in session.exec(select(Triage).where(Triage.decision == "escalated", Triage.created_at >= since)).all():
+    esc_stmt = select(Triage).where(Triage.decision == "escalated", Triage.created_at >= since)
+    if scope != "all":
+        esc_stmt = esc_stmt.where(Triage.ticket_id.in_(ids))
+    for tr in session.exec(esc_stmt).all():
         escalated_c[as_utc(tr.created_at).date()] += 1
     daily = [{"date": d.isoformat(), "created": created_c[d], "resolved": resolved_c[d], "escalated": escalated_c[d]} for d in days]
 
@@ -90,11 +109,17 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
         "escalation_rate": escalation_rate,
         "avg_confidence": round(sum(confs) / len(confs), 4) if confs else None,
         "auto_routed_accuracy": auto_routed_accuracy,
-        "drafts_sent_unedited_rate": unedited_rate,
+        "drafts_sent_unedited_rate": human["unedited_rate"],
         "median_resolution_s": median_resolution,
         "daily": daily,
         "confidence_histogram": histogram,
         "recent_batches": [batch_out(b, providers.get(b.model_config_id)) for b in recent],
+        "scope": scope,
+        "human": human,
+        "models": model_comparison(session, list(tickets)),
+        "live_waiting": int(session.exec(
+            select(func.count(Ticket.id)).where(Ticket.status == "new", Ticket.is_synthetic == False)  # noqa: E712
+        ).one()),
     }
 
 

@@ -4,6 +4,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   AlertTriangle,
   Bot,
+  ListChecks,
+  PencilLine,
+  Tags,
   ArrowRight,
   Cpu,
   Database,
@@ -15,6 +18,7 @@ import {
   Timer,
 } from "lucide-react"
 import Link from "next/link"
+import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -30,7 +34,9 @@ import {
   TeamBars,
 } from "@/components/admin/charts"
 import { BatchProgress, BatchStatusBadge, LoadingButton, QueryError, StatCard, StatCardSkeleton } from "@/components/admin/common"
+import { ModelCompareTable } from "@/components/admin/model-compare"
 import { useOverview, useSettings } from "@/components/admin/queries"
+import { SourceFilter, type SourceValue } from "@/components/tickets/source-filter"
 import { toast } from "sonner"
 import { api, errorMessage } from "@/lib/api"
 import { duration, percent, timeAgo } from "@/lib/format"
@@ -210,26 +216,6 @@ function TriageWaitingButton({ waiting }: { waiting: number }) {
   )
 }
 
-function Actions({ waiting }: { waiting: number }) {
-  return (
-    <>
-      <Button variant="ghost" asChild>
-        <Link href="/app/admin/models">
-          <Cpu className="size-4" /> Models
-        </Link>
-      </Button>
-      <TriageWaitingButton waiting={waiting} />
-      <NewBatchDialog
-        trigger={
-          <Button>
-            <Plus className="size-4" /> New batch
-          </Button>
-        }
-      />
-    </>
-  )
-}
-
 function DashboardSkeleton() {
   return (
     <>
@@ -250,8 +236,47 @@ function DashboardSkeleton() {
   )
 }
 
+function HumanReview({ o }: { o: Overview }) {
+  const h = o.human
+  return (
+    <ChartCard
+      title="Human review and models"
+      description="How much people changed the AI's work, and which model needed the least editing"
+      info="Every approved reply is compared with the AI draft (0% = sent as is, 100% = rewritten). Use the scope above to compare one batch, all batches, or real customers."
+    >
+      <div className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StatCard
+            icon={PencilLine}
+            label="Avg edit per reply"
+            tone="primary"
+            value={percent(h.avg_edit_ratio, 1)}
+            helper={h.replies ? `${h.replies.toLocaleString()} replies approved` : "No reply approved yet"}
+          />
+          <StatCard icon={Tags} label="Label fixes" tone="warning" value={percent(h.relabel_rate, 1)} helper="Replied tickets whose labels were corrected" />
+          <StatCard
+            icon={ListChecks}
+            label="Done by people"
+            tone="success"
+            value={`${h.handled.toLocaleString()} / ${h.tickets.toLocaleString()}`}
+            helper={`${h.open.toLocaleString()} still open · median ${duration(h.median_handle_s)} to reply`}
+          />
+        </div>
+        <ModelCompareTable rows={o.models} />
+      </div>
+    </ChartCard>
+  )
+}
+
+const SCOPE_TEXT: Record<string, string> = {
+  all: "All data: real customers and batches together.",
+  live: "Real customers only (Telegram).",
+  batch: "Every batch on the test split, without real customers.",
+}
+
 export default function AdminDashboardPage() {
-  const overview = useOverview()
+  const [scope, setScope] = useState<SourceValue>("all")
+  const overview = useOverview(scope)
   const settings = useSettings()
   const o = overview.data
   const threshold = settings.data?.confidence_threshold
@@ -259,8 +284,18 @@ export default function AdminDashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="Dashboard" description="How the triage pipeline is doing: volume, escalations, confidence and batches."
-        actions={<Actions waiting={o?.by_status.new ?? 0} />}
+        actions={
+          <>
+            <SourceFilter value={scope} onChange={setScope} allLabel="All data" />
+            <TriageWaitingButton waiting={o?.live_waiting ?? 0} />
+          </>
+        }
       />
+      {scope !== "all" ? (
+        <p className="text-muted-foreground -mt-3 text-sm">
+          Showing: {SCOPE_TEXT[scope] ?? `one batch (#${scope.slice(6)}) only.`}
+        </p>
+      ) : null}
 
       {overview.isLoading ? (
         <DashboardSkeleton />
@@ -291,6 +326,8 @@ export default function AdminDashboardPage() {
       ) : (
         <>
           <Kpis o={o} threshold={threshold} />
+
+          <HumanReview o={o} />
 
           <div className="grid gap-4 lg:grid-cols-3">
             <ChartCard

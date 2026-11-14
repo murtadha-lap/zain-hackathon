@@ -180,6 +180,10 @@ class Decision(SQLModel, table=True):
     before: dict | None = Field(default=None, sa_column=Column(JSON))
     after: dict | None = Field(default=None, sa_column=Column(JSON))
     draft_edited: bool | None = Field(default=None)
+    # approve: edit size of the sent reply vs the AI draft (0 = sent as is, 1 = rewritten)
+    edit_ratio: float | None = Field(default=None)
+    # approve / relabel: the model whose triage was current, so edits are credited to the model that wrote the draft
+    model_name: str | None = Field(default=None, max_length=255)
     note: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
     created_at: datetime = Field(default_factory=utcnow, index=True)
 
@@ -209,7 +213,7 @@ class Batch(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     started_at: datetime | None = Field(default=None)
     finished_at: datetime | None = Field(default=None)
-    # Evaluation run over the dataset's test split (never touches live tickets).
+    # Run over the dataset's test split: its tickets go into the real queues, tagged with batch_id.
     dataset: str | None = Field(default=None, max_length=32)
     tokens_in: int | None = Field(default=None)
     tokens_out: int | None = Field(default=None)
@@ -217,33 +221,3 @@ class Batch(SQLModel, table=True):
     est_cost_usd: float | None = Field(default=None)
     latency_p50_ms: int | None = Field(default=None)
     latency_p95_ms: int | None = Field(default=None)
-
-
-class BatchItem(SQLModel, table=True):
-    """One test-split row in an evaluation batch and the model's answer for it."""
-
-    __tablename__ = "batch_items"
-
-    id: int | None = Field(default=None, primary_key=True)
-    batch_id: int = Field(index=True)
-    external_id: str | None = Field(default=None, max_length=64)
-    text: str = Field(sa_column=Column(Text, nullable=False))
-    ticket_created_at: datetime | None = Field(default=None)
-    gold: dict | None = Field(default=None, sa_column=Column(JSON))
-    status: str = Field(default="pending", max_length=16)  # pending | done | failed
-    category: str | None = Field(default=None, max_length=64)
-    secondary_category: str | None = Field(default=None, max_length=64)
-    priority: str | None = Field(default=None, max_length=16)
-    fields: dict | None = Field(default=None, sa_column=Column(JSON))
-    raw_fields: dict | None = Field(default=None, sa_column=Column(JSON))
-    flags: list | None = Field(default=None, sa_column=Column(JSON))
-    confidence: float | None = Field(default=None)
-    decision: str | None = Field(default=None, max_length=16)
-    escalation_reason: str | None = Field(default=None, max_length=32)
-    team_key: str | None = Field(default=None, max_length=64)
-    draft_reply: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
-    latency_ms: int | None = Field(default=None)
-    tokens_in: int | None = Field(default=None)
-    tokens_out: int | None = Field(default=None)
-    cost_usd: float | None = Field(default=None)
-    error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))

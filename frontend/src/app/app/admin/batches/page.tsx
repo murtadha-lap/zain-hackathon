@@ -9,7 +9,10 @@ import { DataTable } from "@/components/shared/data-table"
 import { PageHeader } from "@/components/shared/page"
 import { NewBatchDialog } from "@/components/admin/batch-dialogs"
 import { BatchProgress, BatchStatusBadge, DatasetBadge, isBatchActive, QueryError } from "@/components/admin/common"
-import { useBatches } from "@/components/admin/queries"
+import { ChartCard } from "@/components/admin/charts"
+import { ModelCompareTable } from "@/components/admin/model-compare"
+import { useBatches, useOverview } from "@/components/admin/queries"
+import { Skeleton } from "@/components/ui/skeleton"
 import { dateTime, percent, timeAgo, usd } from "@/lib/format"
 import type { Batch } from "@/lib/types"
 
@@ -89,6 +92,21 @@ const columns: ColumnDef<Batch, unknown>[] = [
     },
   },
   {
+    id: "review",
+    header: "Reviewed",
+    cell: ({ row }) => {
+      const h = row.original.human
+      return (
+        <div className="tabular-nums">
+          <div className="font-medium">
+            {h.handled.toLocaleString()} / {h.tickets.toLocaleString()}
+          </div>
+          <div className="text-muted-foreground text-xs">avg edit {percent(h.avg_edit_ratio)}</div>
+        </div>
+      )
+    },
+  },
+  {
     id: "cost",
     header: "Cost",
     cell: ({ row }) => {
@@ -124,6 +142,7 @@ const columns: ColumnDef<Batch, unknown>[] = [
 export default function BatchesPage() {
   const router = useRouter()
   const batches = useBatches()
+  const allBatches = useOverview("batch")
   const active = batches.data?.filter(isBatchActive).length ?? 0
   const completed = batches.data?.filter((b) => b.status === "completed").length ?? 0
 
@@ -134,7 +153,7 @@ export default function BatchesPage() {
         description={
           batches.data?.length ? (
             <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>Score one model on the test split: accuracy, safety, speed and cost. Live tickets are never touched.</span>
+              <span>One model on the test split. Its tickets go into the real queues (tagged with the batch) so people can finish them.</span>
               {active ? (
                 <span className="text-primary inline-flex items-center gap-1 font-medium">
                   <span className="bg-primary size-1.5 animate-pulse rounded-full" /> {active} running
@@ -146,7 +165,7 @@ export default function BatchesPage() {
               )}
             </span>
           ) : (
-            "Score one model on the test split: accuracy, safety, speed and cost. Live tickets are never touched."
+            "One model on the test split. Its tickets go into the real queues (tagged with the batch) so people can finish them."
           )
         }
         actions={
@@ -159,6 +178,13 @@ export default function BatchesPage() {
           />
         }
       />
+
+      <ChartCard
+        title="Compare models across all batches"
+        description="Accuracy is on each batch's page; here: how much people had to edit each model's drafts"
+      >
+        {allBatches.data ? <ModelCompareTable rows={allBatches.data.models} /> : <Skeleton className="h-32 w-full" />}
+      </ChartCard>
 
       {batches.isError ? (
         <QueryError error={batches.error} onRetry={() => batches.refetch()} title="Couldn't load batches" />

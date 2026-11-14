@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from app.db import new_session
-from app.models import User
+from app.models import ModelConfig, User
 from app.security import create_token, hash_password
 from app.services import telegram as tg
+from app.services.batches import model_problem as real_model_problem  # captured before the conftest patch
 from app.services.pipeline import auto_triage_ticket
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -230,32 +231,72 @@ def _small_test_split(tmp_path, monkeypatch, n: int = 12) -> None:
     monkeypatch.setattr(dataset, "test_split_path", lambda: small)
 
 
-def test_batch_runs_test_split_without_touching_tickets(client, login, tmp_path, monkeypatch):
+def test_batch_tickets_go_to_the_real_queues_and_filter_apart(client, login, tmp_path, monkeypatch):
     _small_test_split(tmp_path, monkeypatch)
+    telegram_ticket(CLEAR)  # one real customer ticket next to the batch
     admin = login(*ADMIN)
     lora = next(m for m in admin.get("/api/models").json() if m["live_priority"] == 1)
     assert admin.post("/api/batches", json={}).status_code == 422  # a batch needs a model
     est = admin.get("/api/batches/estimate", params={"model_config_id": lora["id"]}).json()
-    assert est["items"] == 12 and est["is_free"] and est["est_cost_usd"] == 0 and est["basis"] == "rough"
+    assert est["items"] == 12 and est["is_free"] and est["est_cost_usd"] == 0
 
-    r = admin.post("/api/batches", json={"model_config_id": lora["id"]})
+    r = admin.post("/api/batches", json={"model_config_id": lora["id"], "name": "LoRA round 1"})
     assert r.status_code == 200, r.text
-    b = admin.get(f"/api/batches/{r.json()['id']}").json()
+    bid = r.json()["id"]
+    b = admin.get(f"/api/batches/{bid}").json()
     assert b["status"] == "completed" and b["dataset"] == "test" and b["total"] == 12 and b["processed"] == 12
-    assert b["routed"] + b["escalated"] + b["failed"] == 12 and b["avg_confidence"] is not None
-    assert b["is_free"] and b["cost_usd"] == 0 and b["tokens_in"] > 0 and b["latency_p50_ms"] is not None
-    ev = b["eval"]
-    assert ev["n"] == 12 and 0 <= ev["category_accuracy"] <= 1 and len(ev["per_category"]) == 9
-    assert ev["invented_refs"] == 0 and 0 <= ev["escalation_agreement"] <= 1 and "routed_accuracy" in ev
-    items = admin.get(f"/api/batches/{b['id']}/items", params={"page_size": 5}).json()
-    assert items["total"] == 12 and len(items["items"]) == 5 and items["items"][0]["gold_category"]
-    wrong = admin.get(f"/api/batches/{b['id']}/items", params={"filter": "wrong"}).json()
+    assert b["routed"] + b["escalated"] + b["failed"] == 12 and b["is_free"] and b["cost_usd"] == 0
+    assert b["latency_p50_ms"] is not None and b["eval"]["n"] == 12 and "routed_accuracy" in b["eval"]
+    assert b["human"]["tickets"] == 12 and b["human"]["open"] == 12 and b["human"]["replies"] == 0
+
+    # the batch tickets are real tickets, kept apart by filters
+    assert admin.get("/api/tickets").json()["total"] == 13
+    assert admin.get("/api/tickets", params={"source": "live"}).json()["total"] == 1
+    batch_page = admin.get("/api/tickets", params={"source": "batch", "page_size": 50}).json()
+    assert batch_page["total"] == 12 and {i["batch_name"] for i in batch_page["items"]} == {"LoRA round 1"}
+    assert admin.get("/api/tickets", params={"batch_id": bid}).json()["total"] == 12
+    assert admin.get("/api/tickets", params={"source": "nope"}).status_code == 400
+    agent = login(*AGENT)
+    assert agent.get("/api/batches/names").json()[0]["name"] == "LoRA round 1"
+    escalated = agent.get("/api/tickets", params={"status": "escalated", "batch_id": bid}).json()
+    assert escalated["total"] == b["escalated"] + b["failed"]
+
+    # people finish the batch: one reply sent as the AI wrote it, one edited
+    routed = admin.get("/api/tickets", params={"status": "routed", "batch_id": bid, "page_size": 2}).json()["items"]
+    assert len(routed) == 2
+    first, second = (admin.get(f"/api/tickets/{t['id']}").json() for t in routed)
+    agent.post(f"/api/tickets/{first['id']}/approve", json={"draft_md": first["ai_draft"]})
+    d = agent.post(f"/api/tickets/{second['id']}/approve", json={"draft_md": second["ai_draft"] + " وشكراً لصبرك."}).json()
+    approve = next(x for x in d["decisions"] if x["action"] == "approve")
+    assert 0 < approve["edit_ratio"] < 1 and approve["model_name"] == lora["name"]
+
+    b = admin.get(f"/api/batches/{bid}").json()
+    h = b["human"]
+    assert h["replies"] == 2 and h["handled"] == 2 and h["open"] == 10 and h["unedited_rate"] == 0.5
+    assert 0 < h["avg_edit_ratio"] < 0.5 and h["median_handle_s"] is not None
+    rows = admin.get(f"/api/batches/{bid}/tickets", params={"filter": "edited"}).json()
+    assert rows["total"] == 1 and rows["items"][0]["approved_by"] == "Sara Agent" and rows["items"][0]["gold_category"]
+    assert admin.get(f"/api/batches/{bid}/tickets", params={"filter": "open"}).json()["total"] == 10
+    wrong = admin.get(f"/api/batches/{bid}/tickets", params={"filter": "wrong"}).json()
     assert all(i["correct"] is False for i in wrong["items"])
-    assert admin.get(f"/api/batches/{b['id']}/items", params={"filter": "nope"}).status_code == 400
-    # a batch never creates live tickets
-    assert admin.get("/api/tickets").json()["total"] == 0
-    # the second estimate uses this model's real token counts
-    assert admin.get("/api/batches/estimate", params={"model_config_id": lora["id"]}).json()["basis"] == "history"
+
+    # dashboard scopes: one batch, all batches, real customers
+    ov = admin.get("/api/stats/overview", params={"batch_id": bid}).json()
+    assert ov["scope"] == f"batch:{bid}" and ov["tickets_total"] == 12 and ov["human"]["replies"] == 2
+    row = next(m for m in ov["models"] if m["model_name"] == lora["name"])
+    assert row["tickets"] == 12 and row["replies"] == 2 and row["unedited_rate"] == 0.5
+    assert admin.get("/api/stats/overview", params={"source": "batch"}).json()["tickets_total"] == 12
+    live = admin.get("/api/stats/overview", params={"source": "live"}).json()
+    assert live["tickets_total"] == 1 and live["human"]["replies"] == 0
+    # 'Triage waiting' never picks up batch tickets
+    assert admin.post("/api/tickets/triage-waiting").json() == {"queued": 0}
+
+
+def test_batch_refuses_a_model_that_cannot_run(client, login):
+    down = ModelConfig(name="Local", provider="vllm", model_id="x", base_url="http://127.0.0.1:9/v1")
+    assert "not reachable" in real_model_problem(down)
+    keyless = ModelConfig(name="Claude", provider="anthropic", model_id="claude-opus-5-5", api_key_env="ZSP_TEST_NO_SUCH_KEY")
+    assert "ZSP_TEST_NO_SUCH_KEY is not set" in real_model_problem(keyless)
 
 
 def test_cloud_batch_cost_from_token_usage(client, login, tmp_path, monkeypatch):

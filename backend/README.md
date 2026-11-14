@@ -82,7 +82,7 @@ To serve the local Qwen models and register them in the admin UI, see [`../docs/
 6. Route the ticket to the team from the routing table, with priority = max(model priority, rule default). Or escalate it with the first failing reason, in this order: model_error, instruction_in_text, mixed_issue, ambiguous_category, grounding_failed, no_confidence, low_confidence.
 7. Store everything in `triages`. Server logs get one line per triage, with phone numbers masked (`logging_utils.py`).
 
-Batches (`services/batches.py`) run one chosen model over the test split (`services/dataset.py`: `data/test.jsonl`, downloaded from Hugging Face when missing). Each row is a `batch_items` row, not a ticket, so queues are never touched. They run in-process with asyncio and `Semaphore(batch_concurrency)`, and their counters update live. Cost = API token usage × the model's price (`services/pricing.py`; local vLLM is free). The batch also stores tokens, latency p50/p95 and an evaluation: auto-routed accuracy, escalation recall, accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions.
+Batches (`services/batches.py`) run one chosen model over the test split (`services/dataset.py`: `data/test.jsonl`, downloaded from Hugging Face when missing). Each row becomes a real ticket (`is_synthetic`, tagged with `batch_id`) triaged by that model only and routed or escalated into the real queues, where people finish it; the triage is tagged with the batch too, so the batch's own numbers ignore later re-triages. Before creating tickets the batch checks the model can run (`model_problem`: vLLM reachable, API key set). Batches run in-process with asyncio and `Semaphore(batch_concurrency)`, and their counters update live. Cost = API token usage × the model's price (`services/pricing.py`; local vLLM is free). The batch also stores tokens, latency p50/p95 and an evaluation: auto-routed accuracy, escalation recall, accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions. People's work is measured by `services/review_stats.py`: each approve decision stores `edit_ratio` (difflib, 0 = AI draft sent as is, 1 = rewritten) and the `model_name` whose draft was approved; relabels store the model too. Batches, the scoped dashboard (`/api/stats/overview?source=live|batch&batch_id=`) and the model comparison are built from these.
 
 ## Layout
 
@@ -91,7 +91,7 @@ app/
   main.py config.py db.py models.py (tables) schemas.py (API + TriageOutput) deps.py security.py
   enums.py (enums + labels for /api/meta) logging_utils.py serializers.py seed.py
   routers/   auth meta users teams routing models settings stats tickets batches export health
-  services/  pipeline checks confidence routing batches dataset pricing evaluation upload export
+  services/  pipeline checks confidence routing batches dataset pricing evaluation review_stats upload export
   llm/       base openai_compat anthropic_provider factory
 tests/       confidence, checks/grounding, pipeline + fallback, API flows, batches + cost; mock_provider.py
 ```

@@ -11,6 +11,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PageHeader, RoleGuard } from "@/components/shared/page"
 import { cnChip, QueueList } from "@/components/tickets/queue-list"
+import { SourceFilter, sourceQuery, useSourceFilter } from "@/components/tickets/source-filter"
 import { useDebounced, useThreshold } from "@/components/tickets/lib"
 import { api } from "@/lib/api"
 import { qk, useMeta } from "@/lib/hooks"
@@ -34,6 +35,7 @@ function ReviewQueue() {
   const [onlyUnassigned, setOnlyUnassigned] = useState(false)
   const [search, setSearch] = useState("")
   const [page, setPage] = useState(1)
+  const [source, setSource] = useSourceFilter()
   const q = useDebounced(search.trim(), 350)
 
   const query = useMemo(
@@ -43,10 +45,11 @@ function ReviewQueue() {
       escalation_reason: reason === "all" ? undefined : reason,
       assignee: onlyUnassigned ? "none" : undefined,
       q: q || undefined,
+      ...sourceQuery(source),
       page,
       page_size: PAGE_SIZE,
     }),
-    [reason, onlyUnassigned, q, page],
+    [reason, onlyUnassigned, q, source, page],
   )
 
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -58,7 +61,7 @@ function ReviewQueue() {
 
   const items = data?.items
 
-  const filtered = reason !== "all" || !!q || onlyUnassigned
+  const filtered = reason !== "all" || !!q || onlyUnassigned || source !== "all"
 
   return (
     <div className="space-y-6">
@@ -113,6 +116,13 @@ function ReviewQueue() {
               </Button>
             ) : null}
           </div>
+          <SourceFilter
+            value={source}
+            onChange={(v) => {
+              setSource(v)
+              setPage(1)
+            }}
+          />
           <div className="flex items-center gap-2 md:ml-auto">
             <Switch
               id="only-unassigned"

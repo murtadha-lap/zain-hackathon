@@ -101,7 +101,10 @@ Message = { id: number, ticket_id: number, author_type: "customer" | "staff" | "
 
 Decision = { id: number, ticket_id: number, user_id: number | null, user_name: string, user_role: Role | null,
              action: DecisionAction, before: object | null, after: object | null,
-             draft_edited: boolean | null, note: string, created_at: string }
+             draft_edited: boolean | null,
+             edit_ratio: number | null,   // approve: 0 = AI draft sent as is, 1 = rewritten (difflib, whitespace-normalised)
+             model_name: string | null,   // approve / relabel: model whose triage (draft) the person worked on
+             note: string, created_at: string }
 
 TicketListItem = {
   id: number, ref: string,            // "ZS-000042"
@@ -109,7 +112,9 @@ TicketListItem = {
   category: Category | null, priority: Priority | null, team_key: string | null, team_name: string | null,
   confidence: number | null, escalation_reason: EscalationReason | null,
   flags: Flag[], customer_name: string | null, assignee_id: number | null, assignee_name: string | null,
-  is_synthetic: boolean, message_count: number,
+  is_synthetic: boolean,
+  batch_id: number | null, batch_name: string | null,   // tickets created by a batch
+  message_count: number,
   created_at: string, updated_at: string
 }
 
@@ -151,18 +156,31 @@ Batch = {
   cost_usd: number | null,     // API token usage × price; 0 for local; null = price unknown
   est_cost_usd: number | null, // estimate made before the run
   latency_p50_ms: number | null, latency_p95_ms: number | null,
+  human: HumanStats,           // what people did with the batch's tickets
   error: string | null, created_by_name: string, created_at: string,
   started_at: string | null, finished_at: string | null, duration_s: number | null
 }
 
-BatchItem = {                  // one test-split row and the model's answer (not a ticket)
-  id: number, external_id: string | null, text: string, status: "pending" | "done" | "failed",
+HumanStats = {                 // services/review_stats.py
+  tickets: number, handled: number, open: number,   // handled = resolved or closed
+  replies: number,                                  // approved replies
+  unedited_rate: number | null,                     // replies sent exactly as the AI wrote them
+  avg_edit_ratio: number | null,                    // mean edit size per reply (0..1)
+  relabel_rate: number | null,                      // replied tickets whose labels a person corrected
+  median_handle_s: number | null                    // entered the system → approved reply
+}
+
+ModelCompareRow = { model_name: string, tickets: number, escalation_rate: number | null, avg_confidence: number | null,
+                    replies: number, unedited_rate: number | null, avg_edit_ratio: number | null, relabel_rate: number | null }
+
+BatchTicket = {                // a batch's ticket: gold, the batch model's answer, what people did
+  id: number, ref: string, text: string, status: TicketStatus,
   gold_category: Category | null, gold_escalate: boolean | null,
-  category: Category | null, secondary_category: Category | null, priority: Priority | null,
-  fields: ExtractedFields | null, flags: Flag[], confidence: number | null,
+  category: Category | null, confidence: number | null,      // the batch model's answer
   decision: "routed" | "escalated" | null, escalation_reason: EscalationReason | null, team_key: string | null,
-  correct: boolean | null, latency_ms: number | null, tokens_in: number | null, tokens_out: number | null,
-  cost_usd: number | null, error: string | null
+  correct: boolean | null, error: string | null, latency_ms: number | null, cost_usd: number | null,
+  final_category: Category | null,                           // the ticket's category now (after any human fix)
+  edit_ratio: number | null, approved_by: string | null
 }
 
 BatchEstimate = { items: number, is_free: boolean, price_in_per_mtok: number | null, price_out_per_mtok: number | null,
@@ -191,7 +209,7 @@ Role column: who may call. `staff` = agent, team_member, admin.
 | GET | `/api/meta` | any | → see Enums |
 | GET | `/api/settings` | staff | → `Settings` |
 | PUT | `/api/settings` | admin | partial `Settings` → `Settings` |
-| GET | `/api/stats/overview` | admin | → `Overview` (below) |
+| GET | `/api/stats/overview` | admin | query `source` (`all` default, `live` = real customers, `batch` = all batches) or `batch_id` → `Overview` (below), every number for that scope |
 | GET | `/api/stats/me` | staff | → `{escalated_open, team_open, assigned_to_me, resolved_today, new_waiting}` (numbers) |
 
 ```ts
@@ -204,7 +222,11 @@ Overview = {
   median_resolution_s: number | null,
   daily: { date: string, created: number, resolved: number, escalated: number }[],  // last 14 days
   confidence_histogram: { bucket: string, count: number }[],  // "0.0-0.1" ... "0.9-1.0"
-  recent_batches: Batch[]   // last 5
+  recent_batches: Batch[],  // last 5
+  scope: string,            // "all" | "live" | "batch" | "batch:<id>"
+  human: HumanStats,
+  models: ModelCompareRow[], // least editing first
+  live_waiting: number      // real customer tickets with status new
 }
 ```
 
@@ -245,7 +267,7 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 
 | method | path | role | body → response |
 |---|---|---|---|
-| GET | `/api/tickets` | any | query: `status` (comma list), `category`, `priority`, `team_key`, `escalation_reason`, `assignee` (`me`, `none` for unassigned, or a user id), `q` (text / ref search), `is_synthetic`, `sort` (`-created_at` default, `created_at`, `-priority`, `confidence`), `page`, `page_size` → `Page<TicketListItem>`. Scope: team_member → tickets of own team; agent/admin → all |
+| GET | `/api/tickets` | any | query: `status` (comma list), `category`, `priority`, `team_key`, `escalation_reason`, `assignee` (`me`, `none` for unassigned, or a user id), `q` (text / ref search), `is_synthetic`, `source` (`live` = real customers, `batch` = any batch), `batch_id`, `sort` (`-created_at` default, `created_at`, `-priority`, `confidence`), `page`, `page_size` → `Page<TicketListItem>`. Scope: team_member → tickets of own team; agent/admin → all |
 | GET | `/api/tickets/{id}` | any (scoped) | → `TicketDetail` |
 | PUT | `/api/tickets/{id}/draft` | staff | `{draft_md}` → `TicketDetail` (autosave; logs at most one `draft_saved` decision per user per minute) |
 | PATCH | `/api/tickets/{id}/labels` | agent, admin, team_member (own team; cannot change category) | `{category?, secondary_category?, priority?, fields?, note?}` → `TicketDetail` (`relabel` decision; team follows routing table if category changed and status is routed) |
@@ -255,7 +277,7 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 | POST | `/api/tickets/{id}/close` | staff | `{note?}` → `TicketDetail` |
 | POST | `/api/tickets/{id}/assign` | staff | `{user_id: number | null}` (`null` = unassign; agents/team may only assign themselves) → `TicketDetail` |
 | POST | `/api/tickets/{id}/retriage` | agent, admin | `{model_config_id?}` (none = the live order with fallback) → `TicketDetail` (runs synchronously, new `Triage` row) |
-| POST | `/api/tickets/triage-waiting` | admin | → `{queued: number}`: triages every `new` ticket with the live order, in the background |
+| POST | `/api/tickets/triage-waiting` | admin | → `{queued: number}`: triages every `new` real customer ticket (not batch tickets) with the live order, in the background |
 
 Nothing is ever sent to a customer without a human calling `approve`.
 
@@ -266,8 +288,9 @@ Nothing is ever sent to a customer without a human calling `approve`.
 | GET | `/api/batches` | → `Batch[]` (newest first) |
 | GET | `/api/batches/{id}` | → `Batch` (poll every 2 s while `queued`/`running`) |
 | GET | `/api/batches/estimate?model_config_id=` | → `BatchEstimate` · 503 if the test split can't be loaded or downloaded |
-| POST | `/api/batches` | `{model_config_id, name?}` → `Batch`: runs that model over the test split in the background; never touches tickets |
-| GET | `/api/batches/{id}/items` | query `filter` (`all`, `wrong`, `escalated`, `failed`), `page`, `page_size` → `Page<BatchItem>` |
+| POST | `/api/batches` | `{model_config_id, name?}` → `Batch`: one ticket per test-split row (`is_synthetic`, `batch_id`), triaged by that model in the background and routed / escalated into the real queues · 400 if the model can't run (vLLM unreachable, API key missing) |
+| GET | `/api/batches/{id}/tickets` | query `filter` (`all`, `open`, `edited`, `wrong`, `escalated`, `failed`), `page`, `page_size` → `Page<BatchTicket>` |
+| GET | `/api/batches/names` | staff · → `{id, name, model_name, total}[]` for the source filter |
 
 ### Export (admin)
 

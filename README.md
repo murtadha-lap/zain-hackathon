@@ -23,6 +23,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 - [Dataset](#dataset)
 - [Failure modes](#failure-modes-and-how-they-are-handled)
 - [Troubleshooting](#troubleshooting)
+- [Changelog](#changelog)
 - [Roadmap](#roadmap)
 - [Disclosure](#disclosure-models-tools-data-ai-assistants)
 
@@ -37,13 +38,14 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
                                                    model providers (one per row in Admin → Models)
                                                    • vLLM (local, OpenAI-compatible): several model ids / LoRA adapters
                                                    • Claude API (cloud, comparison only by default)
-                                                   • any OpenAI-compatible cloud API
+                                                   • Google Gemini, Groq, OpenRouter (cloud, preset URL and key)
+                                                   • any other OpenAI-compatible cloud API
 ```
 
 | layer | stack | folder |
 | --- | --- | --- |
 | Frontend | Next.js 15 (App Router), React 19, TypeScript, Tailwind v4, shadcn/ui, TanStack Query/Table, react-hook-form + zod, Recharts, MDXEditor (markdown draft editor) | [`frontend/`](frontend/) |
-| Backend | FastAPI, SQLModel, Pydantic v2, official `openai` SDK (vLLM / OpenAI-compatible) and `anthropic` SDK | [`backend/`](backend/) |
+| Backend | FastAPI, SQLModel, Pydantic v2, official `openai` SDK (vLLM and every OpenAI-compatible API: Google Gemini, Groq, OpenRouter) and `anthropic` SDK | [`backend/`](backend/) |
 | Database | PostgreSQL 16 (Docker) or SQLite (local dev) | — |
 | Local model | Qwen3.5-4B + LoRA served by vLLM | [`docs/vllm.md`](docs/vllm.md) |
 
@@ -55,16 +57,16 @@ Customers do not sign in. They write to the Telegram bot and get the approved re
 
 | role | home | what they do |
 | --- | --- | --- |
-| Agent | `/app/inbox` | **Review queue** of tickets the model was not sure about, filterable by reason (low confidence, two problems, instruction in text, ungrounded field, …). Correct labels, route to a team, or answer. |
-| Team member | `/app/team` | Their team's queue (Transfers, Accounts, Cards, Payments, Agent network, Security, General support). Edit the draft and approve, or send the ticket back to agents. |
-| Admin | `/app/admin` | Dashboard (KPIs, daily volume, categories, confidence histogram), batches (one model over the test split: accuracy, safety, latency and cost), models, users, teams and routing, threshold and settings, exports. |
+| Agent | `/app/inbox` | **Review queue** of tickets the model was not sure about, filterable by reason (low confidence, two problems, instruction in text, ungrounded field, …). Correct labels, route to a team, or answer. A *Source* filter shows real customers, all batches, or one batch. |
+| Team member | `/app/team` | Their team's queue (Transfers, Accounts, Cards, Payments, Agent network, Security, General support). Edit the draft and approve, or send the ticket back to agents. Same *Source* filter. |
+| Admin | `/app/admin` | Watches the whole flow (admins don't take, assign or unassign tickets). Dashboard for a chosen scope (all data, real customers, all batches, one batch): KPIs, daily volume, categories, confidence histogram, human review and the model comparison. Batches, models and the live order, users, teams and routing, settings (system prompt, threshold, Telegram bot), exports. |
 
 The **ticket workspace** (`/app/tickets/{id}`) is the main screen for agents and teams:
 
 - the customer message with the extracted reference, amount and date highlighted where they appear in the text;
-- the model panel: model and prompt version, confidence against the threshold with the top alternative categories, extracted fields, flags, and each check with pass / fail;
+- the model panel: the model that answered (and any model of the live order that failed before it), confidence against the threshold with the top alternative categories, extracted fields, flags, and each check with pass / fail;
 - a markdown draft editor (MDXEditor, right-to-left for Arabic) with autosave, word count and "restore AI draft";
-- actions: **Approve & send** (preview of the exact reply, confirmation required), route to team, send back, close, re-run triage with another model, edit labels (side panel), triage history (side panel), activity timeline.
+- actions: **Approve & send** (preview of the exact reply, confirmation required), route to team, send back, close, re-run triage (with the live order or one chosen model), edit labels (side panel), triage history (side panel), activity timeline.
 
 Ctrl+K opens a command menu (jump to a page or a ticket number); light and dark themes are supported.
 
@@ -144,19 +146,28 @@ There is no offline model: until vLLM runs (or a cloud model is set up), triage 
 2. In **Admin → Models**, press **Test** on the vLLM row (it runs a sample Arabic ticket and shows the result).
 3. Put it in the **Live order** where you want it. New Telegram tickets now go to it.
 
-### Batches: compare models on the test split
+### Batches: compare models on the test split, finished by people
 
-A batch runs **one** model you pick over the dataset's locked test split (`data/test.jsonl`, 200 tickets, downloaded from Hugging Face if missing). It never creates tickets or touches the queues, and the live order plays no part. Before it starts, the dialog shows the expected cost: free for a local model, or tokens × the model's price for a cloud model (estimated from the model's past calls, or from text length the first time). The batch page then shows:
+A batch runs **one** model you pick (no live fallback order) over the dataset's locked test split (`data/test.jsonl`, 200 tickets, downloaded from Hugging Face if missing). Each row becomes a **real ticket in the real queues**, tagged with the batch: routed tickets go to the team queues, unsure ones to the agents' review queue. Agents and team members then finish them like any ticket, approving the draft as is or editing it. Batch tickets have no customer behind them, so approving sends nothing. Before it starts, the batch checks that the model can run (vLLM server reachable, API key set) and shows the expected cost: free for a local model, or tokens × the model's price for a cloud model.
 
-- outcome: how many tickets would be routed, escalated, or failed, and the escalation reasons;
+**Keep batches apart with the Source filter.** Every queue (review queue, team queue, All tickets) and the admin dashboard have a *Source* filter: *All*, *Real customers (Telegram)*, *All batches*, or one batch by name. The choice is remembered per browser window, so you can keep one agent window on "Batch #3" and another on real customers. Batch tickets also carry a *Batch #N* badge. *Triage N waiting* on the dashboard only picks up real customer tickets.
+
+The batch page shows:
+
+- outcome: how many tickets went to teams, to agents, or failed, and the escalation reasons;
 - accuracy against gold labels: category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement, the most confused category pairs;
 - safety: **auto-routed accuracy** (of the tickets sent straight to a team, how many had the right category) and **escalation recall** (of the tickets that should reach a person, how many did);
 - speed and cost: latency p50 / p95, tokens, real cost from the API's token usage, and cost per 1,000 tickets;
-- every ticket with gold vs model answer, filterable to wrong categories, escalations or failures.
+- **human review**: how many tickets people finished, the **average edit per reply** (how much of the AI draft was changed before sending: 0% = sent as is, 100% = rewritten), replies sent as is, label fixes, and handling time;
+- every ticket with gold label, model answer, where it went and what people did (sent as is / edited N% / label fixed), filterable to still open, edited, wrong category, escalated or failed; a row opens the ticket.
+
+**Which model needs the least editing?** Each approved reply records its edit size and the model that wrote the draft. The *Human review and models* card on the dashboard compares models (tickets, escalation rate, confidence, replies, avg edit, sent as is, label fixes) for the scope you pick: one batch, all batches, or real customers. The Batches page shows the same comparison across all batches.
 
 ### Cloud models
 
 Set the key in the backend environment before starting it (`ANTHROPIC_API_KEY`, or the variable named in the model's `api_key_env`; the database stores only the variable name, never the key). Enable the row in **Admin → Models**. Batches on the test split can always use it. Live tickets use it only when it is in the live order **and** **Admin → Settings → Allow cloud for live tickets** is on, because customer text must not leave the operator's server. Prices per 1M tokens can be set on the model (empty = the list price for known Claude models) and drive the batch cost. Claude requests use server-side refusal fallback by default (a switch on the model form).
+
+**Google Gemini, Groq and OpenRouter** are providers of their own: pick one in the model form and the base URL and key variable (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) are filled in. They go through the OpenAI-compatible SDK and follow the same cloud rules.
 
 ## Telegram bot
 
@@ -180,11 +191,11 @@ Environment variables (backend, see [`backend/.env.example`](backend/.env.exampl
 | `COOKIE_SECURE` | false | true behind HTTPS |
 | `FRONTEND_ORIGIN` | <http://localhost:3000> | CORS origins, comma separated |
 | `DATA_DIR` | `<repo>/data` | used by `--demo` |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `VLLM_API_KEY` | — | only the ones your models need |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `VLLM_API_KEY` | — | only the ones your models need |
 
 The frontend reads `BACKEND_URL` (default <http://localhost:8000>) and proxies `/api/*` there, so the auth cookie stays first-party.
 
-Runtime settings (Admin → Settings): confidence threshold (0.80), prompt version (`triage_v1`), escalate when there is no confidence (on), auto-triage new tickets (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8).
+Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
 
 ## Run with Docker
 
@@ -196,7 +207,7 @@ docker compose --profile gpu up --build   # + vLLM on an NVIDIA GPU (put the LoR
 ## Tests
 
 ```bash
-cd backend && python -m pytest                    # 37 tests: confidence, checks, pipeline + fallback, API flows, roles, batches + cost
+cd backend && python -m pytest                    # 38 tests: confidence, checks, pipeline + fallback, API flows, roles, batches in the queues, edit size, cost
 cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```
 
@@ -225,7 +236,7 @@ hf download murtadha-lap/iraqi-wallet-support-tickets data/train.jsonl data/val.
 
 The 48 per-agent source files the splits were built from are in the dataset's `raw/` folder.
 
-To evaluate a model, start a batch in **Admin → Batches → New batch** and pick the model: it runs over `data/test.jsonl` (downloaded automatically if missing) and the batch page shows category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement and the most confused category pairs.
+To evaluate a model, start a batch in **Admin → Batches → New batch** and pick the model: it runs over `data/test.jsonl` (downloaded automatically if missing). The batch page shows category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement and the most confused category pairs; once people have finished the batch's tickets in the queues, it also shows how much they edited each reply. See [Batches](#batches-compare-models-on-the-test-split-finished-by-people).
 
 ## Failure modes and how they are handled
 
@@ -236,6 +247,8 @@ To evaluate a model, start a batch in **Admin → Batches → New batch** and pi
 | Two problems in one ticket | escalated, never split by guessing |
 | Ticket text tries to instruct the model | ticket is data only; output forced to the schema; flagged and escalated; the model can take no action |
 | Invalid JSON | schema-constrained decoding, one retry, then escalated (`model_error`) |
+| Model server down or failing | the next model of the live order runs; if every model fails, the ticket goes to the agents with `model_error` |
+| Batch started while its model is down | refused before any ticket is created (vLLM not reachable, API key missing) |
 | Cloud model sees live customer text | blocked unless an admin enables it; cloud is for synthetic comparison |
 | Phone numbers in logs | masked by a logging filter |
 
@@ -249,6 +262,38 @@ To evaluate a model, start a batch in **Admin → Batches → New batch** and pi
 | Arabic sent with `curl` from Git Bash on Windows arrives as `???` | a Windows command-line encoding issue, not the app; send JSON from a file (`curl -d @ticket.json`) or use the browser / Python |
 | Port 3000 or 8000 already in use | stop the old server (Ctrl+C in its terminal) or start on another port |
 
+## Changelog
+
+### 14 November 2026
+
+**Customers reach support only through Telegram**
+
+- The customer portal, self-registration and the customer demo accounts are gone. Only staff sign in; the login page has three demo cards (Admin, Agent, Team).
+- People who write to the bot are stored as *Telegram contacts* (role `customer`). They own their tickets and cannot sign in.
+- The workflow diagram (Telegram → AI triage → team or agent → answered) lives in [How one ticket flows](#how-one-ticket-flows) instead of a dashboard card.
+
+**Models**
+
+- The offline mock model is removed; the test suite keeps its own copy in `backend/tests/mock_provider.py`.
+- **Live order with fallback** replaces the single default model: model 1 first, the next only when one fails. Re-triage can use the live order or one chosen model; *Triage N waiting* triages real tickets that are still new.
+- Prices per 1M tokens on each model (list prices filled in for known Claude models; local vLLM is free).
+- New cloud providers **Google Gemini, Groq and OpenRouter**, with a preset base URL and key variable.
+- The **system prompt** is edited in Admin → Settings; the prompt file and the prompt version tag in the UI are gone.
+
+**Batches compare models with people in the loop**
+
+- A batch runs one chosen model over the test split. Each row becomes a real ticket in the real queues, tagged *Batch #N*; agents and team members finish it like any ticket, and nothing is sent.
+- A **Source** filter (real customers, all batches, one batch) in the review queue, team queue, All tickets and the admin dashboard keeps batches apart. It is remembered per browser window.
+- The batch checks its model can run before creating tickets, estimates the cost first and records the real cost from token usage, with latency p50 / p95.
+- New numbers: auto-routed accuracy, escalation recall, and **human review**: average edit per reply (0% = sent as is, 100% = rewritten), replies sent as is, label fixes, handling time.
+- A **model comparison** table (dashboard and Batches page) shows which model's drafts needed the least editing, per batch, across batches, or on real customers.
+
+**Roles**
+
+- Admins observe: they no longer take, assign or unassign tickets, and cannot be assignees.
+
+**Upgrading an existing database:** new columns are added when the backend starts and the old mock model row is removed. Approvals made before this version only recorded whether the draft was edited, not how much, so the average edit starts with new approvals. Run `python -m app.seed --reset --demo` for a clean start.
+
 ## Roadmap
 
 From the design brief, MVP on 8 November:
@@ -256,6 +301,7 @@ From the design brief, MVP on 8 November:
 - [x] Synthetic dataset with planted edge cases, test split locked
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
 - [x] Review screen, team queues, Telegram bot intake, admin console
+- [x] Live model order with fallback; batches in the real queues with cost and a human-edit metric to compare models
 - [ ] Interview 2–3 support agents; confirm categories, teams and priority rules
 - [ ] Prompt-only baseline numbers for Qwen3.5-4B on the test split
 - [ ] LoRA fine-tune; calibrate the threshold on validation

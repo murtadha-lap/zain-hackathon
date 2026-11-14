@@ -10,6 +10,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PageHeader, PageSkeleton, RoleGuard } from "@/components/shared/page"
 import { QueueList } from "@/components/tickets/queue-list"
+import { SourceFilter, sourceQuery, type SourceValue, useSourceFilter } from "@/components/tickets/source-filter"
 import { useThreshold } from "@/components/tickets/lib"
 import { api } from "@/lib/api"
 import { qk, useMe, useTeams } from "@/lib/hooks"
@@ -36,8 +37,8 @@ export default function TeamPage() {
   )
 }
 
-function useTab(tab: (typeof TABS)[number], page: number) {
-  const query = useMemo(() => ({ ...tab.query, page, page_size: PAGE_SIZE }), [tab, page])
+function useTab(tab: (typeof TABS)[number], page: number, source: SourceValue) {
+  const query = useMemo(() => ({ ...tab.query, ...sourceQuery(source), page, page_size: PAGE_SIZE }), [tab, page, source])
   return useQuery({
     queryKey: qk.tickets(query),
     queryFn: () => api.get<Page<TicketListItem>>("/tickets", query),
@@ -58,9 +59,10 @@ function TeamQueue() {
   const tab: TabKey = TABS.some((t) => t.key === tabParam) ? (tabParam as TabKey) : "open"
   const [pages, setPages] = useState<Record<TabKey, number>>({ open: 1, sent_back: 1, resolved: 1 })
 
-  const open = useTab(TABS[0], pages.open)
-  const sentBack = useTab(TABS[1], pages.sent_back)
-  const resolved = useTab(TABS[2], pages.resolved)
+  const [source, setSource] = useSourceFilter()
+  const open = useTab(TABS[0], pages.open, source)
+  const sentBack = useTab(TABS[1], pages.sent_back, source)
+  const resolved = useTab(TABS[2], pages.resolved, source)
   const results: Record<TabKey, typeof open> = { open, sent_back: sentBack, resolved }
   const fetching = open.isFetching || sentBack.isFetching || resolved.isFetching
 
@@ -129,6 +131,14 @@ function TeamQueue() {
             <TooltipContent>The queue also refreshes every 15 seconds</TooltipContent>
           </Tooltip>
         }
+      />
+
+      <SourceFilter
+        value={source}
+        onChange={(v) => {
+          setSource(v)
+          setPages({ open: 1, sent_back: 1, resolved: 1 })
+        }}
       />
 
       <Tabs value={tab} onValueChange={setTab} className="gap-4">

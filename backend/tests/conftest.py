@@ -28,8 +28,12 @@ def keyword_models(monkeypatch):
     from app.services import pipeline
     from tests.mock_provider import MockProvider
 
+    from app.services import batches
+
     real = pipeline.get_provider
     monkeypatch.setattr(pipeline, "get_provider", lambda cfg: MockProvider(cfg) if cfg.provider == "vllm" else real(cfg))
+    # no vLLM server or API keys in tests: skip the reachability check before a batch
+    monkeypatch.setattr(batches, "model_problem", lambda model: None)
 
 
 @pytest.fixture()

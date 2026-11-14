@@ -7,7 +7,7 @@ from sqlmodel import Session, select
 
 from ..db import get_session
 from ..deps import get_current_user, require_roles, require_staff
-from ..models import Decision, Message, Team, Ticket, User, utcnow
+from ..models import Decision, Message, Team, Ticket, Triage, User, utcnow
 from ..schemas import (
     ApproveIn,
     AssignIn,
@@ -24,6 +24,7 @@ from ..schemas import (
 )
 from ..serializers import fields_out, ticket_detail, ticket_list_items
 from ..services.pipeline import PipelineError, as_utc, triage_ticket, triage_waiting
+from ..services.review_stats import edit_ratio, in_batch
 from ..services.routing import route_for
 from ..services.telegram import send_ticket_reply
 
@@ -37,6 +38,19 @@ _REF_RE = re.compile(r"^\s*(?:ZS-?)?0*(\d{1,9})\s*$", re.IGNORECASE)
 def scope_filter(stmt, user: User):
     if user.role == "team_member":
         return stmt.where(Ticket.team_key == (user.team_key or "__none__"))
+    return stmt
+
+
+def source_filter(stmt, source: str | None, batch_id: int | None):
+    """live = real customers (Telegram); batch = test tickets from any batch; batch_id = one batch."""
+    if source not in (None, "", "all", "live", "batch"):
+        raise HTTPException(400, "source must be 'live', 'batch' or 'all'")
+    if source == "live":
+        stmt = stmt.where(Ticket.is_synthetic == False)  # noqa: E712
+    elif source == "batch":
+        stmt = stmt.where(Ticket.is_synthetic == True)  # noqa: E712
+    if batch_id is not None:
+        stmt = stmt.where(in_batch(batch_id))
     return stmt
 
 
@@ -54,12 +68,19 @@ def load_ticket(session: Session, ticket_id: int, user: User) -> Ticket:
 
 
 def add_decision(session: Session, t: Ticket, user: User | None, action: str, before=None, after=None,
-                 note: str = "", draft_edited: bool | None = None) -> None:
+                 note: str = "", draft_edited: bool | None = None, edit_ratio: float | None = None,
+                 model_name: str | None = None) -> None:
     session.add(Decision(
         ticket_id=t.id, user_id=user.id if user else None, user_name=user.full_name if user else "system",
         user_role=user.role if user else None, action=action, before=before, after=after,
-        draft_edited=draft_edited, note=note or "",
+        draft_edited=draft_edited, edit_ratio=edit_ratio, model_name=model_name, note=note or "",
     ))
+
+
+def _draft_model(session: Session, t: Ticket) -> str | None:
+    """Name of the model whose triage (and draft) the ticket currently shows."""
+    tr = session.get(Triage, t.latest_triage_id) if t.latest_triage_id else None
+    return tr.model_name if tr else None
 
 
 def _touch_and_detail(session: Session, t: Ticket, user: User) -> dict:
@@ -83,6 +104,8 @@ def list_tickets(
     assignee: str | None = None,
     q: str | None = None,
     is_synthetic: bool | None = None,
+    source: str | None = None,
+    batch_id: int | None = None,
     sort: str = "-created_at",
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1),
@@ -112,6 +135,7 @@ def list_tickets(
             raise HTTPException(400, "assignee must be 'me' or a user id")
     if is_synthetic is not None:
         stmt = stmt.where(Ticket.is_synthetic == is_synthetic)
+    stmt = source_filter(stmt, source, batch_id)
     if q and q.strip():
         m = _REF_RE.match(q)
         like = f"%{q.strip()}%"
@@ -144,8 +168,10 @@ def list_tickets(
 @router.post("/triage-waiting", response_model=TriageWaitingOut)
 def triage_waiting_tickets(background: BackgroundTasks, session: Session = Depends(get_session),
                            _=Depends(require_roles("admin"))):
-    """Triage every ticket still waiting (status new) with the live order, e.g. after the models were down."""
-    ids = [i for i in session.exec(select(Ticket.id).where(Ticket.status == "new").order_by(Ticket.id)).all() if i is not None]
+    """Triage every real customer ticket still waiting (status new) with the live order, e.g. after the models were down."""
+    ids = [i for i in session.exec(
+        select(Ticket.id).where(Ticket.status == "new", Ticket.is_synthetic == False).order_by(Ticket.id)  # noqa: E712
+    ).all() if i is not None]
     if ids:
         background.add_task(triage_waiting, ids)
     return {"queued": len(ids)}
@@ -205,7 +231,8 @@ def relabel(ticket_id: int, body: LabelsIn, session: Session = Depends(get_sessi
             t.fields = new
     if not after and not body.note:
         return ticket_detail(session, t, user)
-    add_decision(session, t, user, "relabel", before or None, after or None, note=body.note)
+    add_decision(session, t, user, "relabel", before or None, after or None, note=body.note,
+                 model_name=_draft_model(session, t))
     return _touch_and_detail(session, t, user)
 
 
@@ -239,12 +266,14 @@ def approve(ticket_id: int, body: ApproveIn, background: BackgroundTasks, sessio
     if not draft:
         raise HTTPException(400, "Draft is empty")
     edited = draft != (t.ai_draft or "").strip()
+    ratio = edit_ratio(t.ai_draft, draft)
     before = {"status": t.status}
     session.add(Message(ticket_id=t.id, author_type="staff", author_id=user.id, author_name=user.full_name, body_md=draft))
     t.draft_md = draft
     t.status = "resolved"
     t.resolved_at = utcnow()
-    add_decision(session, t, user, "approve", before, {"status": "resolved"}, note=body.note, draft_edited=edited)
+    add_decision(session, t, user, "approve", before, {"status": "resolved"}, note=body.note, draft_edited=edited,
+                 edit_ratio=ratio, model_name=_draft_model(session, t))
     detail = _touch_and_detail(session, t, user)
     if t.channel == "telegram":
         background.add_task(send_ticket_reply, t.id, draft)

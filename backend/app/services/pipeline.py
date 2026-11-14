@@ -213,12 +213,13 @@ class TriageOutcome:
     category: str | None
 
 
-async def triage_ticket(ticket_id: int, model_config_id: int | None = None) -> TriageOutcome:
+async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batch_id: int | None = None) -> TriageOutcome:
     """Run the pipeline on a stored ticket and persist the result (own DB sessions).
 
     With a model id, only that model runs. Without one, the live fallback order runs: model 1, and only if it
     fails (unreachable, timeout, invalid output, refusal) model 2, then 3. Low confidence is not a failure:
     it escalates to an agent as usual. Cloud models are skipped for live tickets unless allowed in settings.
+    `batch_id` tags the triage as the batch's answer for this ticket (batch statistics use only those).
     """
     with new_session() as s:
         settings = get_settings(s)
@@ -266,6 +267,7 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None) -> T
         ticket = s.get(Ticket, ticket_id)
         triage = Triage(
             ticket_id=ticket_id,
+            batch_id=batch_id,
             model_config_id=cfg.id,
             model_name=cfg.name,
             model_id=cfg.model_id,

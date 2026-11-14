@@ -405,6 +405,8 @@ class DecisionOut(APIModel):
     before: dict | None
     after: dict | None
     draft_edited: bool | None
+    edit_ratio: float | None      # approve: 0 = AI draft sent as is, 1 = rewritten
+    model_name: str | None        # approve / relabel: model whose draft the person worked on
     note: str
     created_at: datetime
 
@@ -426,6 +428,8 @@ class TicketListItem(APIModel):
     assignee_id: int | None
     assignee_name: str | None
     is_synthetic: bool
+    batch_id: int | None
+    batch_name: str | None
     message_count: int
     created_at: datetime
     updated_at: datetime
@@ -548,6 +552,57 @@ class EvalOut(APIModel):
     per_category: list[PerCategoryOut]
 
 
+class HumanStatsOut(APIModel):
+    """What people did with the AI's work (services/review_stats.py)."""
+    tickets: int
+    handled: int                       # resolved or closed
+    open: int
+    replies: int                       # approved replies
+    unedited_rate: float | None        # share of replies sent exactly as the AI wrote them
+    avg_edit_ratio: float | None       # mean edit size per reply: 0 = as is, 1 = rewritten
+    relabel_rate: float | None         # share of replied tickets whose labels a person corrected
+    median_handle_s: float | None      # entered the system → approved reply
+
+
+class ModelCompareRow(APIModel):
+    model_name: str
+    tickets: int
+    escalation_rate: float | None
+    avg_confidence: float | None
+    replies: int
+    unedited_rate: float | None
+    avg_edit_ratio: float | None
+    relabel_rate: float | None
+
+
+class BatchName(APIModel):
+    id: int
+    name: str
+    model_name: str
+    total: int
+
+
+class BatchTicketOut(APIModel):
+    id: int
+    ref: str
+    text: str
+    status: TicketStatus
+    gold_category: str | None
+    gold_escalate: bool | None
+    category: str | None              # the batch model's answer
+    confidence: float | None
+    decision: Literal["routed", "escalated"] | None
+    escalation_reason: str | None
+    team_key: str | None
+    correct: bool | None
+    error: str | None
+    latency_ms: int | None
+    cost_usd: float | None
+    final_category: str | None        # the ticket's category now (after any human fix)
+    edit_ratio: float | None          # of the approved reply
+    approved_by: str | None
+
+
 class BatchOut(APIModel):
     id: int
     name: str
@@ -572,6 +627,7 @@ class BatchOut(APIModel):
     est_cost_usd: float | None
     latency_p50_ms: int | None
     latency_p95_ms: int | None
+    human: HumanStatsOut
     error: str | None
     created_by_name: str
     created_at: datetime
@@ -596,30 +652,6 @@ class BatchEstimateOut(APIModel):
     tokens_out_per_item: int
     basis: Literal["history", "rough"]   # averages of this model's past calls, or a length-based guess
     est_cost_usd: float | None           # None: cloud model with unknown price
-
-
-class BatchItemOut(APIModel):
-    id: int
-    external_id: str | None
-    text: str
-    status: Literal["pending", "done", "failed"]
-    gold_category: str | None
-    gold_escalate: bool | None
-    category: str | None
-    secondary_category: str | None
-    priority: str | None
-    fields: ExtractedFields | None
-    flags: list[str]
-    confidence: float | None
-    decision: Literal["routed", "escalated"] | None
-    escalation_reason: str | None
-    team_key: str | None
-    correct: bool | None
-    latency_ms: int | None
-    tokens_in: int | None
-    tokens_out: int | None
-    cost_usd: float | None
-    error: str | None
 
 
 class TriageWaitingOut(APIModel):
@@ -652,6 +684,10 @@ class OverviewOut(APIModel):
     daily: list[DailyPoint]
     confidence_histogram: list[HistogramBucket]
     recent_batches: list[BatchOut]
+    scope: str                         # all | live | batch | batch:<id>
+    human: HumanStatsOut
+    models: list[ModelCompareRow]
+    live_waiting: int                  # real customer tickets still waiting for AI triage
 
 
 class MyStatsOut(APIModel):

@@ -15,12 +15,16 @@ import {
   Route,
   SearchX,
   Timer,
+  ExternalLink,
+  ListChecks,
+  PencilLine,
+  Tags,
   X,
   XCircle,
   Zap,
 } from "lucide-react"
 import Link from "next/link"
-import { useParams } from "next/navigation"
+import { useParams, useRouter } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -28,7 +32,7 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { CategoryBadge, EscalationBadge } from "@/components/shared/badges"
+import { CategoryBadge, EscalationBadge, StatusBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState, PageHeader } from "@/components/shared/page"
@@ -44,11 +48,12 @@ import {
   StatCardSkeleton,
 } from "@/components/admin/common"
 import { useSettings } from "@/components/admin/queries"
+import { rememberSource } from "@/components/tickets/source-filter"
 import { useTeams } from "@/lib/hooks"
 import { api, ApiError } from "@/lib/api"
 import { compact, dateTime, duration, ms, percent, timeAgo, usd } from "@/lib/format"
 import { qk } from "@/lib/hooks"
-import type { Batch, BatchItem, BatchItemFilter, Page } from "@/lib/types"
+import type { Batch, BatchTicket, BatchTicketFilter, Page } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 25
@@ -123,17 +128,40 @@ function LiveProgress({ batch }: { batch: Batch }) {
   )
 }
 
-function itemColumns(threshold: number | undefined, teamName: (key: string | null) => string): ColumnDef<BatchItem, unknown>[] {
+function HumanCell({ t }: { t: BatchTicket }) {
+  const fixed = t.final_category && t.category && t.final_category !== t.category
+  return (
+    <div className="space-y-1 text-xs whitespace-nowrap">
+      {t.edit_ratio !== null ? (
+        t.edit_ratio === 0 ? (
+          <span className="text-success font-medium">Sent as is</span>
+        ) : (
+          <span className="text-warning-foreground dark:text-warning font-medium tabular-nums">Edited {percent(t.edit_ratio)}</span>
+        )
+      ) : (
+        <StatusBadge status={t.status} />
+      )}
+      {t.approved_by ? <div className="text-muted-foreground">by {t.approved_by}</div> : null}
+      {fixed ? (
+        <div className="text-muted-foreground flex items-center gap-1">
+          label fixed <ArrowRight className="size-3" /> <CategoryBadge category={t.final_category} />
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function ticketColumns(threshold: number | undefined, teamName: (key: string | null) => string): ColumnDef<BatchTicket, unknown>[] {
   return [
     {
       accessorKey: "text",
       header: "Message",
       cell: ({ row }) => (
         <div className="max-w-80 min-w-48">
+          <span className="font-mono text-[11px] font-medium">{row.original.ref}</span>
           <p dir="auto" className="line-clamp-2 text-sm" title={row.original.text}>
             {row.original.text}
           </p>
-          {row.original.external_id ? <span className="text-muted-foreground font-mono text-[11px]">{row.original.external_id}</span> : null}
         </div>
       ),
     },
@@ -141,16 +169,16 @@ function itemColumns(threshold: number | undefined, teamName: (key: string | nul
       id: "category",
       header: "Gold → model",
       cell: ({ row }) => {
-        const it = row.original
-        if (it.status === "pending") return <span className="text-muted-foreground text-sm">Waiting…</span>
+        const t = row.original
+        if (t.decision === null) return <span className="text-muted-foreground text-sm">Waiting…</span>
         return (
           <div className="flex flex-wrap items-center gap-1.5">
-            <CategoryBadge category={it.gold_category} />
+            <CategoryBadge category={t.gold_category} />
             <ArrowRight className="text-muted-foreground size-3.5 shrink-0" aria-label="model said" />
-            <CategoryBadge category={it.category} />
-            {it.correct === true ? (
+            <CategoryBadge category={t.category} />
+            {t.correct === true ? (
               <Check className="text-success size-4" aria-label="Correct" />
-            ) : it.correct === false ? (
+            ) : t.correct === false ? (
               <X className="text-destructive size-4" aria-label="Wrong" />
             ) : null}
           </div>
@@ -164,17 +192,17 @@ function itemColumns(threshold: number | undefined, teamName: (key: string | nul
     },
     {
       id: "outcome",
-      header: "Would go to",
+      header: "Went to",
       cell: ({ row }) => {
-        const it = row.original
-        if (it.status === "failed")
+        const t = row.original
+        if (t.error)
           return (
-            <span className="text-destructive line-clamp-2 max-w-48 text-xs" title={it.error ?? undefined}>
-              {it.error ?? "Model error"}
+            <span className="text-destructive line-clamp-2 max-w-48 text-xs" title={t.error}>
+              {t.error}
             </span>
           )
-        if (it.decision === "escalated") return <EscalationBadge reason={it.escalation_reason} />
-        if (it.decision === "routed") return <span className="text-sm whitespace-nowrap">{teamName(it.team_key)}</span>
+        if (t.decision === "escalated") return <EscalationBadge reason={t.escalation_reason} />
+        if (t.decision === "routed") return <span className="text-sm whitespace-nowrap">{teamName(t.team_key)}</span>
         return <span className="text-muted-foreground">—</span>
       },
     },
@@ -188,6 +216,7 @@ function itemColumns(threshold: number | undefined, teamName: (key: string | nul
           <span className="text-sm">{row.original.gold_escalate ? "Yes" : "No"}</span>
         ),
     },
+    { id: "human", header: "People", cell: ({ row }) => <HumanCell t={row.original} /> },
     {
       id: "speed",
       header: "Latency · cost",
@@ -201,8 +230,10 @@ function itemColumns(threshold: number | undefined, teamName: (key: string | nul
   ]
 }
 
-const ITEM_FILTERS: { value: BatchItemFilter; label: string }[] = [
+const TICKET_FILTERS: { value: BatchTicketFilter; label: string }[] = [
   { value: "all", label: "All" },
+  { value: "open", label: "Still open" },
+  { value: "edited", label: "Edited" },
   { value: "wrong", label: "Wrong category" },
   { value: "escalated", label: "Escalated" },
   { value: "failed", label: "Failed" },
@@ -234,7 +265,8 @@ export default function BatchDetailPage() {
   const { id } = useParams<{ id: string }>()
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
-  const [filter, setFilter] = useState<BatchItemFilter>("all")
+  const [filter, setFilter] = useState<BatchTicketFilter>("all")
+  const router = useRouter()
   const settings = useSettings()
   const { data: teams } = useTeams()
 
@@ -248,10 +280,11 @@ export default function BatchDetailPage() {
 
   const itemsQ = useQuery({
     queryKey: qk.batchItems(id, { page, filter }),
-    queryFn: () => api.get<Page<BatchItem>>(`/batches/${id}/items`, { page, page_size: PAGE_SIZE, filter }),
+    queryFn: () => api.get<Page<BatchTicket>>(`/batches/${id}/tickets`, { page, page_size: PAGE_SIZE, filter }),
     placeholderData: keepPreviousData,
     enabled: Boolean(batch),
-    refetchInterval: active ? 4_000 : false,
+    // keep following the queues: people keep approving batch tickets after the model run ends
+    refetchInterval: active ? 4_000 : 30_000,
   })
 
   // When a run finishes, refresh everything that depends on its results.
@@ -318,8 +351,19 @@ export default function BatchDetailPage() {
           description={
             <>
               Batch #{batch.id} · model <span className="text-foreground font-medium">{batch.model_name}</span> · started by{" "}
-              {batch.created_by_name} {timeAgo(batch.created_at)}
+              {batch.created_by_name} {timeAgo(batch.created_at)}. Its tickets are in the real queues, tagged Batch #{batch.id}.
             </>
+          }
+          actions={
+            <Button
+              variant="outline"
+              onClick={() => {
+                rememberSource(`batch:${batch.id}`)
+                router.push("/app/tickets")
+              }}
+            >
+              <ExternalLink className="size-4" /> Open in tickets
+            </Button>
           }
         />
       </div>
@@ -337,8 +381,8 @@ export default function BatchDetailPage() {
       <LiveProgress batch={batch} />
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard icon={Route} label="Would route" tone="success" value={batch.routed.toLocaleString()} helper={ofProcessed(batch.routed)} info="Passed every check: in live use these would go straight to a team queue." />
-        <StatCard icon={AlertTriangle} label="Would escalate" tone="warning" value={batch.escalated.toLocaleString()} helper={ofProcessed(batch.escalated)} info="Failed at least one check: in live use an agent would decide these." />
+        <StatCard icon={Route} label="Routed to teams" tone="success" value={batch.routed.toLocaleString()} helper={ofProcessed(batch.routed)} info="Passed every check and went straight to a team queue." />
+        <StatCard icon={AlertTriangle} label="Escalated to agents" tone="warning" value={batch.escalated.toLocaleString()} helper={ofProcessed(batch.escalated)} info="Failed at least one check and went to the agents' review queue." />
         <StatCard
           icon={XCircle}
           label="Model failures"
@@ -386,8 +430,57 @@ export default function BatchDetailPage() {
         />
       </div>
 
+      <section className="space-y-3" aria-labelledby="human-review">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="human-review" className="text-lg font-semibold tracking-tight">
+              Human review
+            </h2>
+            <p className="text-muted-foreground text-sm">
+              How much agents and team members changed this model&apos;s work while finishing the batch in the queues.
+            </p>
+          </div>
+          <span className="text-muted-foreground text-sm tabular-nums">
+            {batch.human.handled.toLocaleString()} of {batch.human.tickets.toLocaleString()} done
+          </span>
+        </div>
+        <Progress value={batch.human.tickets ? (batch.human.handled / batch.human.tickets) * 100 : 0} aria-label="Reviewed by people" className="h-2" />
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            icon={PencilLine}
+            label="Avg edit per reply"
+            tone="primary"
+            value={percent(batch.human.avg_edit_ratio, 1)}
+            helper={batch.human.replies ? `${batch.human.replies.toLocaleString()} replies approved` : "No reply approved yet"}
+            info="How much of the AI draft people changed before sending: 0% = sent as is, 100% = rewritten. Lower is better; compare it across models."
+          />
+          <StatCard
+            icon={Check}
+            label="Sent as is"
+            tone="success"
+            value={percent(batch.human.unedited_rate, 1)}
+            helper="Replies approved without any change"
+          />
+          <StatCard
+            icon={Tags}
+            label="Label fixes"
+            tone="warning"
+            value={percent(batch.human.relabel_rate, 1)}
+            helper="Replied tickets whose category, priority or fields were corrected"
+          />
+          <StatCard
+            icon={ListChecks}
+            label="Handling time"
+            tone="default"
+            value={duration(batch.human.median_handle_s)}
+            helper={`${batch.human.open.toLocaleString()} still open in the queues`}
+            info="Median time from the AI triage to the approved reply."
+          />
+        </div>
+      </section>
+
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="Would route per team" description="Where the tickets that passed every check would go">
+        <ChartCard title="Routed per team" description="Team queues the tickets that passed every check went to">
           <TeamBars byTeam={batch.per_team} emptyText={batch.processed ? "Nothing was routed" : "Nothing processed yet"} />
         </ChartCard>
         <ChartCard title="Escalation reasons" description="First failing check for each escalated ticket">
@@ -403,17 +496,17 @@ export default function BatchDetailPage() {
             <h2 id="batch-items" className="text-lg font-semibold tracking-tight">
               Results per ticket
             </h2>
-            <p className="text-muted-foreground text-sm">The gold label next to the model&apos;s answer, and where the ticket would have gone.</p>
+            <p className="text-muted-foreground text-sm">The gold label, the model&apos;s answer, where the ticket went and what people did. Open a row to work on it.</p>
           </div>
           <Tabs
             value={filter}
             onValueChange={(v) => {
-              setFilter(v as BatchItemFilter)
+              setFilter(v as BatchTicketFilter)
               setPage(1)
             }}
           >
             <TabsList>
-              {ITEM_FILTERS.map((f) => (
+              {TICKET_FILTERS.map((f) => (
                 <TabsTrigger key={f.value} value={f.value}>
                   {f.label}
                 </TabsTrigger>
@@ -425,12 +518,13 @@ export default function BatchDetailPage() {
           <QueryError error={itemsQ.error} onRetry={() => itemsQ.refetch()} title="Couldn't load the results" />
         ) : (
           <DataTable
-            columns={itemColumns(threshold, teamName)}
+            columns={ticketColumns(threshold, teamName)}
+            onRowClick={(t) => router.push(`/app/tickets/${t.id}`)}
             data={itemsQ.data?.items}
             loading={itemsQ.isLoading}
             empty={{
               icon: Inbox,
-              title: filter === "all" ? "No tickets in this batch" : "Nothing here",
+              title: filter === "all" ? "No tickets in this batch" : filter === "open" ? "Every ticket is done" : "Nothing here",
               description: active ? "Results appear here as the batch runs." : filter === "wrong" ? "The model got every category right." : undefined,
             }}
             pagination={itemsQ.data ? { page, pageSize: PAGE_SIZE, total: itemsQ.data.total, onPageChange: setPage } : undefined}

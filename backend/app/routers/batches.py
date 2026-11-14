@@ -2,17 +2,20 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
 from ..db import get_session
-from ..deps import require_admin
-from ..models import Batch, BatchItem, ModelConfig, User, utcnow
-from ..schemas import BatchCreate, BatchEstimateOut, BatchItemOut, BatchOut, Page
-from ..serializers import batch_item_out, batch_out
-from ..services.batches import estimate, run_batch
+from ..deps import require_admin, require_staff
+from ..models import Batch, Decision, ModelConfig, Ticket, User, utcnow
+from ..schemas import BatchCreate, BatchEstimateOut, BatchName, BatchOut, BatchTicketOut, Page
+from ..serializers import batch_out, batch_ticket_out
+from ..services import batches as batch_service
 from ..services.dataset import DatasetError, load_test_split
 from ..services.pipeline import PipelineError, resolve_model
+from ..services.pricing import cost_usd, prices_for_row
+from ..services.review_stats import DONE_STATUSES, human_stats, in_batch
+from ..services.routing import route_for
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
 
-ITEM_FILTERS = ("all", "wrong", "escalated", "failed")
+TICKET_FILTERS = ("all", "wrong", "escalated", "failed", "edited", "open")
 
 
 def _get(session: Session, batch_id: int) -> Batch:
@@ -24,6 +27,14 @@ def _get(session: Session, batch_id: int) -> Batch:
 
 def _providers(session: Session) -> dict[int, str]:
     return {m.id: m.provider for m in session.exec(select(ModelConfig)).all()}
+
+
+def _tickets(session: Session, batch_id: int) -> list[Ticket]:
+    return list(session.exec(select(Ticket).where(in_batch(batch_id)).order_by(Ticket.id)).all())
+
+
+def _out(session: Session, b: Batch, providers: dict[int, str]) -> dict:
+    return batch_out(b, providers.get(b.model_config_id), human_stats(session, _tickets(session, b.id)))
 
 
 def _model_for_batch(session: Session, model_config_id: int) -> ModelConfig:
@@ -43,28 +54,37 @@ def _test_rows() -> list:
 @router.get("", response_model=list[BatchOut])
 def list_batches(session: Session = Depends(get_session), _=Depends(require_admin)):
     providers = _providers(session)
-    return [batch_out(b, providers.get(b.model_config_id)) for b in session.exec(select(Batch).order_by(Batch.id.desc())).all()]
+    return [_out(session, b, providers) for b in session.exec(select(Batch).order_by(Batch.id.desc())).all()]
+
+
+@router.get("/names", response_model=list[BatchName])
+def batch_names(session: Session = Depends(get_session), _=Depends(require_staff)):
+    """For the source filter in every queue (agents and team members too)."""
+    rows = session.exec(select(Batch).order_by(Batch.id.desc())).all()
+    return [{"id": b.id, "name": b.name, "model_name": b.model_name, "total": b.total} for b in rows]
 
 
 @router.get("/estimate", response_model=BatchEstimateOut)
 def estimate_batch(model_config_id: int, session: Session = Depends(get_session), _=Depends(require_admin)):
     model = _model_for_batch(session, model_config_id)
-    return estimate(session, model, _test_rows())
+    return batch_service.estimate(session, model, _test_rows())
 
 
 @router.get("/{batch_id}", response_model=BatchOut)
 def get_batch(batch_id: int, session: Session = Depends(get_session), _=Depends(require_admin)):
-    b = _get(session, batch_id)
-    return batch_out(b, _providers(session).get(b.model_config_id))
+    return _out(session, _get(session, batch_id), _providers(session))
 
 
 @router.post("", response_model=BatchOut)
 def create_batch(body: BatchCreate, background: BackgroundTasks, session: Session = Depends(get_session),
                  admin: User = Depends(require_admin)):
-    """Run one model over the test split. Nothing here touches live tickets."""
+    """Create one real ticket per test-split row and triage them with the chosen model (no fallback)."""
     model = _model_for_batch(session, body.model_config_id)
+    problem = batch_service.model_problem(model)
+    if problem:
+        raise HTTPException(400, problem)
     rows = _test_rows()
-    est = estimate(session, model, rows)
+    est = batch_service.estimate(session, model, rows)
     b = Batch(
         name=body.name or f"{model.name} · test split · {utcnow():%Y-%m-%d %H:%M}",
         model_config_id=model.id, model_name=model.name, status="queued", source="test", dataset="test",
@@ -72,31 +92,60 @@ def create_batch(body: BatchCreate, background: BackgroundTasks, session: Sessio
     )
     session.add(b)
     session.flush()
-    session.add_all([
-        BatchItem(batch_id=b.id, external_id=r.external_id, text=r.text, ticket_created_at=r.created_at, gold=r.gold)
+    now = utcnow()
+    tickets = [
+        # created_at keeps the row's own time: relative dates in the text ("yesterday") resolve against it
+        Ticket(channel=r.channel, text=r.text, status="new", is_synthetic=True, gold=r.gold, external_id=r.external_id,
+               batch_id=b.id, created_at=r.created_at or now, updated_at=now)
         for r in rows
-    ])
+    ]
+    session.add_all(tickets)
+    session.flush()
+    b.ticket_ids = [t.id for t in tickets]
+    session.add(b)
     session.commit()
     session.refresh(b)
-    background.add_task(run_batch, b.id)
-    return batch_out(b, model.provider)
+    background.add_task(batch_service.run_batch, b.id)
+    return batch_out(b, model.provider, human_stats(session, tickets))
 
 
-@router.get("/{batch_id}/items", response_model=Page[BatchItemOut])
-def batch_items(batch_id: int, filter: str = Query("all"), page: int = Query(1, ge=1), page_size: int = Query(25, ge=1),
-                session: Session = Depends(get_session), _=Depends(require_admin)):
-    if filter not in ITEM_FILTERS:
-        raise HTTPException(400, f"filter must be one of {', '.join(ITEM_FILTERS)}")
+@router.get("/{batch_id}/tickets", response_model=Page[BatchTicketOut])
+def batch_tickets(batch_id: int, filter: str = Query("all"), page: int = Query(1, ge=1), page_size: int = Query(25, ge=1),
+                  session: Session = Depends(get_session), _=Depends(require_admin)):
+    """The batch's tickets: gold label, the batch model's answer, and what people did with it."""
+    if filter not in TICKET_FILTERS:
+        raise HTTPException(400, f"filter must be one of {', '.join(TICKET_FILTERS)}")
     page_size = min(page_size, 100)
-    _get(session, batch_id)
-    stmt = select(BatchItem).where(BatchItem.batch_id == batch_id)
-    if filter == "escalated":
-        stmt = stmt.where(BatchItem.decision == "escalated", BatchItem.status == "done")
-    elif filter == "failed":
-        stmt = stmt.where(BatchItem.status == "failed")
-    rows = list(session.exec(stmt.order_by(BatchItem.id)).all())
-    if filter == "wrong":  # gold lives in JSON: filter in Python (a test split is a few hundred rows)
-        rows = [i for i in rows if i.status == "done" and (i.gold or {}).get("category") and i.category != i.gold["category"]]
-    total = len(rows)
+    b = _get(session, batch_id)
+    model = session.get(ModelConfig, b.model_config_id)
+    prices = prices_for_row(model) if model else None
+    tickets = _tickets(session, batch_id)
+    triages = batch_service.batch_triages(session, batch_id)
+    ids = [t.id for t in tickets]
+    approves: dict[int, Decision] = {}
+    if ids:
+        for d in session.exec(select(Decision).where(Decision.ticket_id.in_(ids), Decision.action == "approve").order_by(Decision.id)).all():
+            approves[d.ticket_id] = d
+
+    rows = []
+    for t in tickets:
+        tr = triages.get(t.id)
+        d = approves.get(t.id)
+        gold = t.gold or {}
+        wrong = tr is not None and not tr.error and gold.get("category") is not None and tr.category != gold.get("category")
+        keep = {
+            "all": True,
+            "wrong": wrong,
+            "escalated": tr is not None and not tr.error and tr.decision == "escalated",
+            "failed": tr is not None and bool(tr.error),
+            "edited": d is not None and (d.edit_ratio or 0) > 0,
+            "open": t.status not in DONE_STATUSES,
+        }[filter]
+        if keep:
+            rows.append(batch_ticket_out(
+                t, tr, d,
+                team_key=route_for(session, tr.category)[0] if tr is not None and tr.decision == "routed" else None,
+                cost=cost_usd(prices, tr.tokens_in, tr.tokens_out) if tr is not None else None,
+            ))
     chunk = rows[(page - 1) * page_size: page * page_size]
-    return {"items": [batch_item_out(i) for i in chunk], "total": total, "page": page, "page_size": page_size}
+    return {"items": chunk, "total": len(rows), "page": page, "page_size": page_size}
