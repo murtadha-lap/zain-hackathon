@@ -279,7 +279,7 @@ vLLM on an NVIDIA GPU is optional: add `--profile gpu` (put the LoRA adapter in 
 git tag v1.2.3 && git push origin v1.2.3
 ```
 
-CI runs on the tag, the image goes to GitHub Packages as `ghcr.io/murtadha-lap/zain-support-pipeline:1.2.3`, `:1.2` and `:latest`, and a GitHub release is created with the changelog section, the pull and run commands, the commits since the last release, and `docker-compose.yml` + `.env.docker.example` attached.
+CI runs on the tag, the image goes to GitHub Packages as `ghcr.io/murtadha-lap/zain-support-pipeline:1.2.3`, `:1.2` and `:latest`, and a GitHub release is created with the changelog section, the pull and run commands, the commits since the last release, and `docker-compose.yml` + `env.docker.example` attached (enough to run the stack without a checkout).
 
 ## Tests
 

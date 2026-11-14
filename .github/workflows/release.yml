@@ -99,10 +99,11 @@ jobs:
 
           Digest: \`${DIGEST}\`
 
-          Run it with PostgreSQL using the two files attached to this release:
+          Run it with PostgreSQL using the two files attached to this release
+          (\`docker-compose.yml\` and \`env.docker.example\`), in one folder:
 
           \`\`\`
-          cp .env.docker.example .env.docker        # set POSTGRES_PASSWORD, and APP_IMAGE=${IMAGE}:${VERSION}
+          cp env.docker.example .env.docker         # set POSTGRES_PASSWORD, and APP_IMAGE=${IMAGE}:${VERSION}
           docker compose --env-file .env.docker up -d
           docker compose --env-file .env.docker logs app   # the passwords of the 3 seeded users, printed once
           \`\`\`
@@ -113,10 +114,12 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME"
-          --title "$GITHUB_REF_NAME"
-          --notes-file notes.md
-          --generate-notes
-          --verify-tag
-          docker-compose.yml .env.docker.example
+        run: |
+          # GitHub renames an asset that starts with a dot, so the template is attached without it
+          cp .env.docker.example env.docker.example
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --generate-notes \
+            --verify-tag \
+            docker-compose.yml env.docker.example
