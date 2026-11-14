@@ -66,7 +66,9 @@ class Provider(str, Enum):
     vllm = "vllm"
     openai_compatible = "openai_compatible"
     anthropic = "anthropic"
-    mock = "mock"
+    google = "google"
+    groq = "groq"
+    openrouter = "openrouter"
 
 
 class CheckName(str, Enum):
@@ -98,7 +100,14 @@ class BatchStatus(str, Enum):
 
 
 CATEGORIES = [c.value for c in Category]
-CLOUD_PROVIDERS = {Provider.anthropic.value, Provider.openai_compatible.value}
+CLOUD_PROVIDERS = {p.value for p in Provider} - {Provider.vllm.value}
+# Cloud providers reached through their OpenAI-compatible endpoint: (base_url, API key env var) used
+# when the model row leaves them empty.
+PROVIDER_PRESETS: dict[str, tuple[str, str]] = {
+    "google": ("https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"),
+    "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+}
 STAFF_ROLES = (Role.agent.value, Role.team_member.value, Role.admin.value)
 PRIORITY_RANK = {"low": 0, "medium": 1, "high": 2}
 
@@ -176,5 +185,7 @@ PROVIDER_LABELS = {
     "vllm": "vLLM (local)",
     "openai_compatible": "OpenAI-compatible API (cloud)",
     "anthropic": "Anthropic Claude API (cloud)",
-    "mock": "Mock (dev only)",
+    "google": "Google Gemini API (cloud)",
+    "groq": "Groq API (cloud)",
+    "openrouter": "OpenRouter API (cloud)",
 }

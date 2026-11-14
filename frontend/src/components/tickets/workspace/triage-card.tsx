@@ -53,7 +53,7 @@ export function DecisionPill({ triage }: { triage: Pick<Triage, "decision" | "es
 export function ProviderBadge({ provider }: { provider: Triage["provider"] }) {
   const { data: meta } = useMeta()
   const opt = meta?.providers.find((p) => p.key === provider)
-  const cloud = opt?.is_cloud ?? (provider === "anthropic" || provider === "openai_compatible")
+  const cloud = opt?.is_cloud ?? (provider !== "vllm")
   return (
     <Badge variant="outline" className={cn("gap-1 font-normal", cloud ? "border-info/30 text-info" : "text-muted-foreground")}>
       {cloud ? <Cloud className="size-3" /> : <Cpu className="size-3" />}
@@ -215,9 +215,6 @@ export function TriageCard({ ticket }: { ticket: TicketDetail }) {
         <div className="col-span-2 flex flex-wrap items-center gap-1.5 pt-1">
           <span className="text-sm font-medium">{triage.model_name}</span>
           <ProviderBadge provider={triage.provider} />
-          <Badge variant="secondary" className="font-mono text-[10px] font-normal">
-            {triage.prompt_version}
-          </Badge>
           <span className="text-muted-foreground text-xs tabular-nums">
             {triage.latency_ms.toLocaleString()} ms
             {triage.tokens_in !== null && triage.tokens_out !== null ? ` · ${triage.tokens_in}→${triage.tokens_out} tok` : ""}
@@ -229,6 +226,21 @@ export function TriageCard({ ticket }: { ticket: TicketDetail }) {
       </CardHeader>
 
       <CardContent className="space-y-5 px-5">
+        {triage.fallback_errors?.length ? (
+          <Alert className="border-warning/40 bg-warning/10">
+            <AlertTriangle className="text-warning" />
+            <AlertTitle>Answered by a fallback model</AlertTitle>
+            <AlertDescription>
+              <ul className="space-y-1 text-xs">
+                {triage.fallback_errors.map((f, i) => (
+                  <li key={i} className="break-words">
+                    <span className="text-foreground font-medium">{f.model_name}</span> failed: {f.error}
+                  </li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {triage.error ? (
           <Alert variant="destructive">
             <XCircle />

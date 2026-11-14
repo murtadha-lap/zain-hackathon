@@ -19,6 +19,19 @@ from app.seed import seed_base, seed_users  # noqa: E402
 REPO = Path(__file__).resolve().parent.parent.parent
 
 
+@pytest.fixture(autouse=True)
+def keyword_models(monkeypatch):
+    """No GPU in tests: the seeded local (vLLM) models answer with the offline keyword classifier.
+
+    Tests that need other behaviour patch pipeline.get_provider again; the later patch wins.
+    """
+    from app.services import pipeline
+    from tests.mock_provider import MockProvider
+
+    real = pipeline.get_provider
+    monkeypatch.setattr(pipeline, "get_provider", lambda cfg: MockProvider(cfg) if cfg.provider == "vllm" else real(cfg))
+
+
 @pytest.fixture()
 def db():
     drop_db()

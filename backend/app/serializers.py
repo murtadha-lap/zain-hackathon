@@ -6,9 +6,10 @@ import os
 from sqlalchemy import func
 from sqlmodel import Session, select
 
-from .enums import CLOUD_PROVIDERS
-from .models import Batch, Decision, Message, ModelConfig, Team, Ticket, Triage, User
+from .enums import CLOUD_PROVIDERS, PROVIDER_PRESETS
+from .models import Batch, BatchItem, Decision, Message, ModelConfig, Team, Ticket, Triage, User
 from .services.pipeline import as_utc, ticket_ref
+from .services.pricing import is_local, prices_for_row
 from .services.routing import team_names
 
 EMPTY_FIELDS = {"transaction_ref": None, "amount_iqd": None, "amount_text": None, "date": None, "date_text": None}
@@ -43,11 +44,13 @@ def user_out_s(session: Session, user: User) -> dict:
 
 
 def has_api_key(row: ModelConfig) -> bool:
-    env = row.api_key_env or ("ANTHROPIC_API_KEY" if row.provider == "anthropic" else None)
+    default = "ANTHROPIC_API_KEY" if row.provider == "anthropic" else PROVIDER_PRESETS.get(row.provider, (None, None))[1]
+    env = row.api_key_env or default
     return bool(env and os.environ.get(env))
 
 
 def model_out(row: ModelConfig) -> dict:
+    prices = prices_for_row(row)
     return {
         "id": row.id,
         "name": row.name,
@@ -64,7 +67,12 @@ def model_out(row: ModelConfig) -> dict:
         "effort": row.effort,
         "use_fallbacks": row.use_fallbacks,
         "enabled": row.enabled,
-        "is_default": row.is_default,
+        "live_priority": row.live_priority,
+        "price_in_per_mtok": row.price_in_per_mtok,
+        "price_out_per_mtok": row.price_out_per_mtok,
+        "is_free": is_local(row.provider),
+        "effective_price_in": prices[0] if prices else None,
+        "effective_price_out": prices[1] if prices else None,
         "notes": row.notes or "",
         "created_at": as_utc(row.created_at),
         "updated_at": as_utc(row.updated_at),
@@ -97,6 +105,7 @@ def triage_out(row: Triage, include_raw: bool = True) -> dict:
         "tokens_out": row.tokens_out,
         "raw_output": row.raw_output if include_raw else None,
         "error": row.error,
+        "fallback_errors": list(row.fallback_errors or []),
         "created_at": as_utc(row.created_at),
     }
 
@@ -128,7 +137,7 @@ def decision_out(d: Decision) -> dict:
     }
 
 
-def batch_out(b: Batch) -> dict:
+def batch_out(b: Batch, provider: str | None = None) -> dict:
     started, finished = as_utc(b.started_at), as_utc(b.finished_at)
     duration = round((finished - started).total_seconds(), 2) if started and finished else None
     return {
@@ -136,8 +145,10 @@ def batch_out(b: Batch) -> dict:
         "name": b.name,
         "model_config_id": b.model_config_id,
         "model_name": b.model_name,
+        "provider": provider,
+        "is_free": bool(provider) and is_local(provider),
+        "dataset": b.dataset or b.source or "test",
         "status": b.status,
-        "source": b.source,
         "total": b.total,
         "processed": b.processed,
         "routed": b.routed,
@@ -147,6 +158,12 @@ def batch_out(b: Batch) -> dict:
         "per_team": dict(b.per_team or {}),
         "escalation_reasons": dict(b.escalation_reasons or {}),
         "eval": b.eval,
+        "tokens_in": b.tokens_in,
+        "tokens_out": b.tokens_out,
+        "cost_usd": b.cost_usd,
+        "est_cost_usd": b.est_cost_usd,
+        "latency_p50_ms": b.latency_p50_ms,
+        "latency_p95_ms": b.latency_p95_ms,
         "error": b.error,
         "created_by_name": b.created_by_name,
         "created_at": as_utc(b.created_at),
@@ -222,3 +239,31 @@ def ticket_detail(session: Session, t: Ticket, viewer: User) -> dict:
         "resolved_at": as_utc(t.resolved_at),
     })
     return base
+
+
+def batch_item_out(i: BatchItem) -> dict:
+    gold = i.gold or {}
+    return {
+        "id": i.id,
+        "external_id": i.external_id,
+        "text": i.text,
+        "status": i.status,
+        "gold_category": gold.get("category"),
+        "gold_escalate": gold.get("escalate") if "escalate" in gold else None,
+        "category": i.category,
+        "secondary_category": i.secondary_category,
+        "priority": i.priority,
+        "fields": fields_out(i.fields) if i.fields else None,
+        "flags": list(i.flags or []),
+        "confidence": i.confidence,
+        "decision": i.decision,
+        "escalation_reason": i.escalation_reason,
+        "team_key": i.team_key,
+        "correct": (i.category == gold.get("category")) if i.status == "done" and gold.get("category") else None,
+        "latency_ms": i.latency_ms,
+        "tokens_in": i.tokens_in,
+        "tokens_out": i.tokens_out,
+        "cost_usd": i.cost_usd,
+        "error": i.error,
+    }
+

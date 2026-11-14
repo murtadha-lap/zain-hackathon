@@ -4,7 +4,8 @@ from .base import LLMProvider, ProviderConfig
 
 
 def get_provider(cfg: ProviderConfig) -> LLMProvider:
-    if cfg.provider in ("vllm", "openai_compatible"):
+    # google / groq / openrouter are OpenAI-compatible endpoints with a preset base URL
+    if cfg.provider in ("vllm", "openai_compatible", "google", "groq", "openrouter"):
         from .openai_compat import OpenAICompatProvider
 
         return OpenAICompatProvider(cfg)
@@ -12,8 +13,4 @@ def get_provider(cfg: ProviderConfig) -> LLMProvider:
         from .anthropic_provider import AnthropicProvider
 
         return AnthropicProvider(cfg)
-    if cfg.provider == "mock":
-        from .mock import MockProvider
-
-        return MockProvider(cfg)
     raise ValueError(f"unknown provider {cfg.provider!r}")

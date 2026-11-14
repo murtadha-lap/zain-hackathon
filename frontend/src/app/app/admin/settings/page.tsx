@@ -24,6 +24,7 @@ import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PageHeader } from "@/components/shared/page"
 import { QueryError, SaveBar } from "@/components/admin/common"
@@ -45,7 +46,7 @@ const AUTOMATION: { key: BoolKey; title: string; description: string; icon: Reac
   {
     key: "auto_triage",
     title: "Auto-triage new tickets",
-    description: "Triage customer tickets as soon as they arrive, with the default model. Off: tickets wait as New until a batch runs.",
+    description: "Triage Telegram tickets as soon as they arrive, with the live model order. Off: tickets wait as New until an admin presses 'Triage waiting tickets' on the dashboard.",
     icon: Bot,
   },
   {
@@ -64,7 +65,9 @@ const AUTOMATION: { key: BoolKey; title: string; description: string; icon: Reac
 
 function validate(v: Settings) {
   const errors: Partial<Record<keyof Settings, string>> = {}
-  if (!/^[A-Za-z0-9_.-]{1,64}$/.test(v.prompt_version)) errors.prompt_version = "Letters, digits, dot, dash and underscore only"
+  if (!v.system_prompt.trim()) errors.system_prompt = "The prompt cannot be empty"
+  else if (!v.system_prompt.includes("{created_at}")) errors.system_prompt = "Keep {created_at} in the prompt: it becomes the ticket time"
+  else if (v.system_prompt.length > 20000) errors.system_prompt = "At most 20,000 characters"
   if (!Number.isInteger(v.max_retries) || v.max_retries < 0 || v.max_retries > 3) errors.max_retries = "Whole number from 0 to 3"
   if (!Number.isInteger(v.batch_concurrency) || v.batch_concurrency < 1 || v.batch_concurrency > 64)
     errors.batch_concurrency = "Whole number from 1 to 64"
@@ -220,36 +223,45 @@ export default function SettingsPage() {
             </Card>
 
             {/* Prompt */}
-            <Card className="gap-5">
+            <Card className="gap-5 lg:col-span-2">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <FileCode2 className="text-muted-foreground size-4" /> Prompt version
+                  <FileCode2 className="text-muted-foreground size-4" /> System prompt
                 </CardTitle>
-                <CardDescription>The system prompt file used for every triage. Each triage records the version it ran with.</CardDescription>
+                <CardDescription>
+                  The instructions sent to the model with every ticket. The fine-tuned model was trained with the original text, so
+                  large changes can lower its accuracy.
+                </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-2">
-                <Label htmlFor={`${ids}-prompt`}>Version</Label>
-                <Input
-                  id={`${ids}-prompt`}
-                  value={values.prompt_version}
-                  onChange={(e) => set("prompt_version", e.target.value.trim())}
-                  className="font-mono"
-                  spellCheck={false}
-                  aria-invalid={Boolean(errors.prompt_version)}
-                  aria-describedby={`${ids}-prompt-help`}
-                />
-                <p id={`${ids}-prompt-help`} className={cn("text-xs", errors.prompt_version ? "text-destructive" : "text-muted-foreground")}>
-                  {errors.prompt_version ?? (
-                    <>
-                      Loads <code className="font-mono">backend/app/prompts/{values.prompt_version || "…"}.md</code>
-                    </>
-                  )}
-                </p>
+              <CardContent className="space-y-5">
+                <div className="space-y-2">
+                  <Label htmlFor={`${ids}-system-prompt`}>Prompt</Label>
+                  <Textarea
+                    id={`${ids}-system-prompt`}
+                    value={values.system_prompt}
+                    onChange={(e) => set("system_prompt", e.target.value)}
+                    className="max-h-96 min-h-40 font-mono text-sm leading-relaxed"
+                    spellCheck={false}
+                    dir="ltr"
+                    aria-invalid={Boolean(errors.system_prompt)}
+                    aria-describedby={`${ids}-system-prompt-help`}
+                  />
+                  <p
+                    id={`${ids}-system-prompt-help`}
+                    className={cn("text-xs", errors.system_prompt ? "text-destructive" : "text-muted-foreground")}
+                  >
+                    {errors.system_prompt ?? (
+                      <>
+                        <code className="font-mono">{"{created_at}"}</code> is replaced with the ticket time (Iraq time) on every triage.
+                      </>
+                    )}
+                  </p>
+                </div>
               </CardContent>
             </Card>
 
             {/* Throughput */}
-            <Card className="gap-5">
+            <Card className="gap-5 lg:col-span-2">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-base">
                   <Zap className="text-muted-foreground size-4" /> Throughput

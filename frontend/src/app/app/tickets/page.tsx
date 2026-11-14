@@ -47,7 +47,9 @@ function TicketsGate() {
   const params = useSearchParams()
   if (isLoading) return <PageSkeleton />
   const assignedToMe = params.get("assignee") === "me"
-  const allowed = me && (me.role === "agent" || me.role === "admin" || (me.role === "team_member" && assignedToMe))
+  const allowed =
+    me &&
+    (me.role === "agent" || (me.role === "admin" && !assignedToMe) || (me.role === "team_member" && assignedToMe))
   if (!allowed) {
     return (
       <EmptyState

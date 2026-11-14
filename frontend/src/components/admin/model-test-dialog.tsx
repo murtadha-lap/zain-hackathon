@@ -174,7 +174,7 @@ export function TriageResult({ triage }: { triage: Triage }) {
       </div>
 
       <p className="text-muted-foreground text-xs tabular-nums">
-        {triage.model_name} · <span className="font-mono">{triage.model_id}</span> · prompt {triage.prompt_version}
+        {triage.model_name} · <span className="font-mono">{triage.model_id}</span>
         {triage.tokens_in !== null ? ` · ${triage.tokens_in} in / ${triage.tokens_out ?? "?"} out tokens` : ""}
       </p>
     </div>

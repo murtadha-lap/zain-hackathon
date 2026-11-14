@@ -1,7 +1,9 @@
 "use client"
 
+import { useMutation, useQueryClient } from "@tanstack/react-query"
 import {
   AlertTriangle,
+  Bot,
   ArrowRight,
   Cpu,
   Database,
@@ -11,14 +13,13 @@ import {
   Target,
   Ticket,
   Timer,
-  Upload,
 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { EmptyState, PageHeader } from "@/components/shared/page"
-import { NewBatchDialog, UploadBatchDialog } from "@/components/admin/batch-dialogs"
+import { NewBatchDialog } from "@/components/admin/batch-dialogs"
 import {
   CategoryChart,
   ChartCard,
@@ -28,9 +29,12 @@ import {
   StatusDonut,
   TeamBars,
 } from "@/components/admin/charts"
-import { BatchProgress, BatchStatusBadge, QueryError, StatCard, StatCardSkeleton } from "@/components/admin/common"
+import { BatchProgress, BatchStatusBadge, LoadingButton, QueryError, StatCard, StatCardSkeleton } from "@/components/admin/common"
 import { useOverview, useSettings } from "@/components/admin/queries"
+import { toast } from "sonner"
+import { api, errorMessage } from "@/lib/api"
 import { duration, percent, timeAgo } from "@/lib/format"
+import { qk } from "@/lib/hooks"
 import type { Batch, Overview } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -182,7 +186,31 @@ function RecentBatches({ batches }: { batches: Batch[] }) {
   )
 }
 
-function Actions() {
+/** Runs the live model order over every ticket still waiting (status New), e.g. after the models were down. */
+function TriageWaitingButton({ waiting }: { waiting: number }) {
+  const qc = useQueryClient()
+  const run = useMutation({
+    mutationFn: () => api.post<{ queued: number }>("/tickets/triage-waiting"),
+    onSuccess: ({ queued }) => {
+      toast.success(queued ? `Triaging ${queued} waiting ticket${queued === 1 ? "" : "s"}` : "No ticket is waiting", {
+        description: queued ? "They run through the live model order in the background." : undefined,
+      })
+      setTimeout(() => {
+        qc.invalidateQueries({ queryKey: qk.overview })
+        qc.invalidateQueries({ queryKey: ["tickets"] })
+      }, 3000)
+    },
+    onError: (err) => toast.error("Couldn't start triage", { description: errorMessage(err) }),
+  })
+  if (!waiting) return null
+  return (
+    <LoadingButton variant="outline" loading={run.isPending} icon={Bot} onClick={() => run.mutate()}>
+      Triage {waiting} waiting
+    </LoadingButton>
+  )
+}
+
+function Actions({ waiting }: { waiting: number }) {
   return (
     <>
       <Button variant="ghost" asChild>
@@ -190,13 +218,7 @@ function Actions() {
           <Cpu className="size-4" /> Models
         </Link>
       </Button>
-      <UploadBatchDialog
-        trigger={
-          <Button variant="outline">
-            <Upload className="size-4" /> Upload file
-          </Button>
-        }
-      />
+      <TriageWaitingButton waiting={waiting} />
       <NewBatchDialog
         trigger={
           <Button>
@@ -236,7 +258,9 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Dashboard" description="How the triage pipeline is doing: volume, escalations, confidence and batches." actions={<Actions />} />
+      <PageHeader title="Dashboard" description="How the triage pipeline is doing: volume, escalations, confidence and batches."
+        actions={<Actions waiting={o?.by_status.new ?? 0} />}
+      />
 
       {overview.isLoading ? (
         <DashboardSkeleton />
@@ -246,13 +270,13 @@ export default function AdminDashboardPage() {
         <EmptyState
           icon={Database}
           title="No tickets yet"
-          description="Seed the database, or upload a dataset such as data/test.jsonl and run a batch. KPIs and charts appear here once tickets exist."
+          description="Tickets arrive from the Telegram bot (Settings). KPIs and charts appear here once tickets exist. To compare models, run a batch on the test split."
           action={
             <div className="flex flex-wrap justify-center gap-2">
-              <UploadBatchDialog
+              <NewBatchDialog
                 trigger={
                   <Button>
-                    <Upload className="size-4" /> Upload file
+                    <Plus className="size-4" /> New batch
                   </Button>
                 }
               />

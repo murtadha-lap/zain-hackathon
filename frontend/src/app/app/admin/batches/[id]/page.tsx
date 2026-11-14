@@ -5,24 +5,30 @@ import type { ColumnDef } from "@tanstack/react-table"
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
+  Check,
   CircleAlert,
+  CircleDollarSign,
+  Coins,
   Gauge,
-  Hash,
   Inbox,
   Route,
   SearchX,
   Timer,
+  X,
   XCircle,
+  Zap,
 } from "lucide-react"
 import Link from "next/link"
-import { useParams, useRouter } from "next/navigation"
+import { useParams } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
-import { CategoryBadge, EscalationBadge, PriorityBadge, StatusBadge } from "@/components/shared/badges"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { CategoryBadge, EscalationBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState, PageHeader } from "@/components/shared/page"
@@ -32,16 +38,17 @@ import {
   batchPercent,
   BatchStatusBadge,
   isBatchActive,
+  DatasetBadge,
   QueryError,
-  SourceBadge,
   StatCard,
   StatCardSkeleton,
 } from "@/components/admin/common"
 import { useSettings } from "@/components/admin/queries"
+import { useTeams } from "@/lib/hooks"
 import { api, ApiError } from "@/lib/api"
-import { dateTime, duration, percent, timeAgo } from "@/lib/format"
+import { compact, dateTime, duration, ms, percent, timeAgo, usd } from "@/lib/format"
 import { qk } from "@/lib/hooks"
-import type { Batch, Page, TicketListItem } from "@/lib/types"
+import type { Batch, BatchItem, BatchItemFilter, Page } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 25
@@ -116,25 +123,40 @@ function LiveProgress({ batch }: { batch: Batch }) {
   )
 }
 
-function ticketColumns(threshold: number | undefined): ColumnDef<TicketListItem, unknown>[] {
+function itemColumns(threshold: number | undefined, teamName: (key: string | null) => string): ColumnDef<BatchItem, unknown>[] {
   return [
     {
-      accessorKey: "ref",
-      header: "Ticket",
-      cell: ({ row }) => <span className="font-mono text-xs font-medium whitespace-nowrap">{row.original.ref}</span>,
-    },
-    {
-      accessorKey: "text_preview",
+      accessorKey: "text",
       header: "Message",
       cell: ({ row }) => (
-        <p dir="auto" className="line-clamp-2 max-w-80 min-w-48 text-sm" title={row.original.text_preview}>
-          {row.original.text_preview}
-        </p>
+        <div className="max-w-80 min-w-48">
+          <p dir="auto" className="line-clamp-2 text-sm" title={row.original.text}>
+            {row.original.text}
+          </p>
+          {row.original.external_id ? <span className="text-muted-foreground font-mono text-[11px]">{row.original.external_id}</span> : null}
+        </div>
       ),
     },
-    { accessorKey: "status", header: "Status", cell: ({ row }) => <StatusBadge status={row.original.status} /> },
-    { accessorKey: "category", header: "Category", cell: ({ row }) => <CategoryBadge category={row.original.category} /> },
-    { accessorKey: "priority", header: "Priority", cell: ({ row }) => <PriorityBadge priority={row.original.priority} /> },
+    {
+      id: "category",
+      header: "Gold → model",
+      cell: ({ row }) => {
+        const it = row.original
+        if (it.status === "pending") return <span className="text-muted-foreground text-sm">Waiting…</span>
+        return (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <CategoryBadge category={it.gold_category} />
+            <ArrowRight className="text-muted-foreground size-3.5 shrink-0" aria-label="model said" />
+            <CategoryBadge category={it.category} />
+            {it.correct === true ? (
+              <Check className="text-success size-4" aria-label="Correct" />
+            ) : it.correct === false ? (
+              <X className="text-destructive size-4" aria-label="Wrong" />
+            ) : null}
+          </div>
+        )
+      },
+    },
     {
       accessorKey: "confidence",
       header: "Confidence",
@@ -142,16 +164,49 @@ function ticketColumns(threshold: number | undefined): ColumnDef<TicketListItem,
     },
     {
       id: "outcome",
-      header: "Team / reason",
+      header: "Would go to",
+      cell: ({ row }) => {
+        const it = row.original
+        if (it.status === "failed")
+          return (
+            <span className="text-destructive line-clamp-2 max-w-48 text-xs" title={it.error ?? undefined}>
+              {it.error ?? "Model error"}
+            </span>
+          )
+        if (it.decision === "escalated") return <EscalationBadge reason={it.escalation_reason} />
+        if (it.decision === "routed") return <span className="text-sm whitespace-nowrap">{teamName(it.team_key)}</span>
+        return <span className="text-muted-foreground">—</span>
+      },
+    },
+    {
+      id: "gold_escalate",
+      header: "Should escalate",
       cell: ({ row }) =>
-        row.original.escalation_reason ? (
-          <EscalationBadge reason={row.original.escalation_reason} />
+        row.original.gold_escalate === null ? (
+          <span className="text-muted-foreground">—</span>
         ) : (
-          <span className="text-sm whitespace-nowrap">{row.original.team_name ?? "—"}</span>
+          <span className="text-sm">{row.original.gold_escalate ? "Yes" : "No"}</span>
         ),
+    },
+    {
+      id: "speed",
+      header: "Latency · cost",
+      cell: ({ row }) => (
+        <div className="text-xs whitespace-nowrap tabular-nums">
+          <div>{ms(row.original.latency_ms)}</div>
+          <div className="text-muted-foreground">{row.original.cost_usd === null ? "—" : usd(row.original.cost_usd)}</div>
+        </div>
+      ),
     },
   ]
 }
+
+const ITEM_FILTERS: { value: BatchItemFilter; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "wrong", label: "Wrong category" },
+  { value: "escalated", label: "Escalated" },
+  { value: "failed", label: "Failed" },
+]
 
 function DetailSkeleton() {
   return (
@@ -177,10 +232,11 @@ function DetailSkeleton() {
 
 export default function BatchDetailPage() {
   const { id } = useParams<{ id: string }>()
-  const router = useRouter()
   const qc = useQueryClient()
   const [page, setPage] = useState(1)
+  const [filter, setFilter] = useState<BatchItemFilter>("all")
   const settings = useSettings()
+  const { data: teams } = useTeams()
 
   const batchQ = useQuery({
     queryKey: qk.batch(id),
@@ -190,9 +246,9 @@ export default function BatchDetailPage() {
   const batch = batchQ.data
   const active = isBatchActive(batch)
 
-  const ticketsQ = useQuery({
-    queryKey: [...qk.batch(id), "tickets", page],
-    queryFn: () => api.get<Page<TicketListItem>>(`/batches/${id}/tickets`, { page, page_size: PAGE_SIZE }),
+  const itemsQ = useQuery({
+    queryKey: qk.batchItems(id, { page, filter }),
+    queryFn: () => api.get<Page<BatchItem>>(`/batches/${id}/items`, { page, page_size: PAGE_SIZE, filter }),
     placeholderData: keepPreviousData,
     enabled: Boolean(batch),
     refetchInterval: active ? 4_000 : false,
@@ -204,7 +260,7 @@ export default function BatchDetailPage() {
     if (prevActive.current && batch && !active) {
       qc.invalidateQueries({ queryKey: qk.batches })
       qc.invalidateQueries({ queryKey: qk.overview })
-      qc.invalidateQueries({ queryKey: [...qk.batch(id), "tickets"] })
+      qc.invalidateQueries({ queryKey: qk.batch(id) })
     }
     prevActive.current = active
   }, [active, batch, id, qc])
@@ -233,6 +289,15 @@ export default function BatchDetailPage() {
 
   const threshold = settings.data?.confidence_threshold
   const ofProcessed = (n: number) => (batch.processed ? `${percent(n / batch.processed, 1)} of processed` : "—")
+  const teamName = (key: string | null) => teams?.find((t) => t.key === key)?.name ?? key ?? "—"
+  const done = batch.processed - batch.failed
+  const costHelper = batch.provider === null
+    ? "The model of this batch was removed"
+    : batch.is_free
+    ? "Local model: no per-token cost"
+    : batch.est_cost_usd !== null
+      ? `Estimated ${usd(batch.est_cost_usd)} before the run`
+      : "Set the model's prices to see the cost"
 
   return (
     <div className="space-y-6">
@@ -247,7 +312,7 @@ export default function BatchDetailPage() {
             <span className="flex flex-wrap items-center gap-2">
               <span className="break-all">{batch.name}</span>
               <BatchStatusBadge status={batch.status} />
-              <SourceBadge source={batch.source} />
+              <DatasetBadge dataset={batch.dataset} />
             </span>
           }
           description={
@@ -262,7 +327,7 @@ export default function BatchDetailPage() {
       {batch.error ? (
         <Alert variant="destructive">
           <CircleAlert />
-          <AlertTitle>{batch.status === "failed" ? "The batch failed" : "Some tickets failed"}</AlertTitle>
+          <AlertTitle>{batch.status === "failed" ? "The batch failed" : "The model failed on some tickets"}</AlertTitle>
           <AlertDescription>
             <p className="font-mono text-xs break-words whitespace-pre-wrap">{batch.error}</p>
           </AlertDescription>
@@ -271,31 +336,58 @@ export default function BatchDetailPage() {
 
       <LiveProgress batch={batch} />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
-        <StatCard icon={Hash} label="Total" value={batch.total.toLocaleString()} helper={`${batch.processed.toLocaleString()} processed`} tone="default" />
-        <StatCard icon={Route} label="Routed" tone="success" value={batch.routed.toLocaleString()} helper={ofProcessed(batch.routed)} info="Passed every check and went straight to a team queue." />
-        <StatCard icon={AlertTriangle} label="Escalated" tone="warning" value={batch.escalated.toLocaleString()} helper={ofProcessed(batch.escalated)} info="Failed at least one check and went to the human review queue." />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard icon={Route} label="Would route" tone="success" value={batch.routed.toLocaleString()} helper={ofProcessed(batch.routed)} info="Passed every check: in live use these would go straight to a team queue." />
+        <StatCard icon={AlertTriangle} label="Would escalate" tone="warning" value={batch.escalated.toLocaleString()} helper={ofProcessed(batch.escalated)} info="Failed at least one check: in live use an agent would decide these." />
         <StatCard
           icon={XCircle}
-          label="Failed"
+          label="Model failures"
           tone={batch.failed ? "destructive" : "default"}
           value={batch.failed.toLocaleString()}
           valueClassName={batch.failed ? "text-destructive" : undefined}
-          helper={batch.failed ? "Model errors after retries" : "No model errors"}
-          info="The model returned invalid output even after the configured retries, or the call errored."
+          helper={batch.failed ? "No usable answer after retries" : "Every call returned an answer"}
+          info="The call errored (server down, timeout, refusal) or the output was invalid after the configured retries. In live use the next model in the order would run."
         />
         <StatCard icon={Gauge} label="Avg confidence" tone="info" value={percent(batch.avg_confidence, 1)} helper={threshold !== undefined ? `Threshold ${threshold.toFixed(2)}` : undefined} info="Mean category-token probability. Empty when the model gives no logprobs." />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          icon={CircleDollarSign}
+          label="Cost"
+          tone={batch.is_free ? "success" : "primary"}
+          value={batch.is_free ? "Free" : batch.cost_usd !== null ? usd(batch.cost_usd) : active ? "…" : "—"}
+          helper={costHelper}
+          info="Token usage reported by the API × the model's price per 1M tokens. Local (vLLM) models cost nothing per token."
+        />
+        <StatCard
+          icon={Coins}
+          label="Cost per 1,000 tickets"
+          tone="default"
+          value={batch.is_free ? "Free" : batch.cost_usd !== null && done > 0 ? usd((batch.cost_usd / done) * 1000) : "—"}
+          helper={batch.tokens_in !== null ? `${compact(batch.tokens_in)} input · ${compact(batch.tokens_out)} output tokens` : undefined}
+          info="What live traffic would cost with this model, from this batch's average per answered ticket."
+        />
+        <StatCard
+          icon={Zap}
+          label="Latency"
+          tone="info"
+          value={ms(batch.latency_p50_ms)}
+          helper={batch.latency_p95_ms !== null ? `p50 · p95 ${ms(batch.latency_p95_ms)}` : "Median per ticket"}
+          info="Time for one ticket, including retries. p95: 95% of tickets were faster than this."
+        />
         <StatCard
           icon={Timer}
           label="Duration"
-          tone="primary"
+          tone="default"
           value={duration(batch.duration_s)}
-          helper={batch.duration_s && batch.processed ? `${((batch.duration_s / batch.processed) * 1000).toFixed(0)} ms per ticket` : active ? "Still running" : undefined}
+          helper={`${batch.total.toLocaleString()} tickets${active ? " · still running" : ""}`}
+          info="Wall-clock time of the whole batch, with the configured batch concurrency."
         />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="Routed per team" description="Tickets this batch sent to each team queue">
+        <ChartCard title="Would route per team" description="Where the tickets that passed every check would go">
           <TeamBars byTeam={batch.per_team} emptyText={batch.processed ? "Nothing was routed" : "Nothing processed yet"} />
         </ChartCard>
         <ChartCard title="Escalation reasons" description="First failing check for each escalated ticket">
@@ -305,30 +397,43 @@ export default function BatchDetailPage() {
 
       {batch.eval ? <EvalSection ev={batch.eval} /> : null}
 
-      <section className="space-y-3" aria-labelledby="batch-tickets">
-        <div className="flex items-end justify-between gap-2">
+      <section className="space-y-3" aria-labelledby="batch-items">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h2 id="batch-tickets" className="text-lg font-semibold tracking-tight">
-              Tickets in this batch
+            <h2 id="batch-items" className="text-lg font-semibold tracking-tight">
+              Results per ticket
             </h2>
-            <p className="text-muted-foreground text-sm">Open a ticket to review its triage, checks and draft.</p>
+            <p className="text-muted-foreground text-sm">The gold label next to the model&apos;s answer, and where the ticket would have gone.</p>
           </div>
-          {ticketsQ.data ? <span className="text-muted-foreground text-sm tabular-nums">{ticketsQ.data.total.toLocaleString()} total</span> : null}
+          <Tabs
+            value={filter}
+            onValueChange={(v) => {
+              setFilter(v as BatchItemFilter)
+              setPage(1)
+            }}
+          >
+            <TabsList>
+              {ITEM_FILTERS.map((f) => (
+                <TabsTrigger key={f.value} value={f.value}>
+                  {f.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
-        {ticketsQ.isError ? (
-          <QueryError error={ticketsQ.error} onRetry={() => ticketsQ.refetch()} title="Couldn't load the tickets" />
+        {itemsQ.isError ? (
+          <QueryError error={itemsQ.error} onRetry={() => itemsQ.refetch()} title="Couldn't load the results" />
         ) : (
           <DataTable
-            columns={ticketColumns(threshold)}
-            data={ticketsQ.data?.items}
-            loading={ticketsQ.isLoading}
-            onRowClick={(t) => router.push(`/app/tickets/${t.id}`)}
-            empty={{ icon: Inbox, title: "No tickets in this batch", description: active ? "Tickets appear here as the batch runs." : undefined }}
-            pagination={
-              ticketsQ.data
-                ? { page, pageSize: PAGE_SIZE, total: ticketsQ.data.total, onPageChange: setPage }
-                : undefined
-            }
+            columns={itemColumns(threshold, teamName)}
+            data={itemsQ.data?.items}
+            loading={itemsQ.isLoading}
+            empty={{
+              icon: Inbox,
+              title: filter === "all" ? "No tickets in this batch" : "Nothing here",
+              description: active ? "Results appear here as the batch runs." : filter === "wrong" ? "The model got every category right." : undefined,
+            }}
+            pagination={itemsQ.data ? { page, pageSize: PAGE_SIZE, total: itemsQ.data.total, onPageChange: setPage } : undefined}
           />
         )}
       </section>

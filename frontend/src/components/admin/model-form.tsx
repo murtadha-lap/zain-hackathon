@@ -21,7 +21,19 @@ import { api, errorMessage } from "@/lib/api"
 import { qk, useMeta } from "@/lib/hooks"
 import type { ModelConfig, ModelConfigInput, Provider } from "@/lib/types"
 
-const PROVIDERS = ["vllm", "openai_compatible", "anthropic", "mock"] as const
+const PROVIDERS = ["vllm", "openai_compatible", "anthropic", "google", "groq", "openrouter"] as const
+
+// What the form fills in when a provider is picked.
+const PRESETS: Record<Provider, { base_url: string; env: string; model: string }> = {
+  vllm: { base_url: "http://localhost:8001/v1", env: "", model: "zain-triage-lora" },
+  openai_compatible: { base_url: "", env: "OPENAI_API_KEY", model: "gpt-5.5-mini" },
+  anthropic: { base_url: "", env: "ANTHROPIC_API_KEY", model: "claude-opus-5-5" },
+  google: { base_url: "https://generativelanguage.googleapis.com/v1beta/openai/", env: "GEMINI_API_KEY", model: "gemini-2.5-flash" },
+  groq: { base_url: "https://api.groq.com/openai/v1", env: "GROQ_API_KEY", model: "llama-3.3-70b-versatile" },
+  openrouter: { base_url: "https://openrouter.ai/api/v1", env: "OPENROUTER_API_KEY", model: "google/gemini-2.5-flash" },
+}
+const PRESET_URLS = Object.values(PRESETS).map((p) => p.base_url)
+const PRESET_ENVS = Object.values(PRESETS).map((p) => p.env)
 
 const intIn = (min: number, max: number, what: string) =>
   z
@@ -29,6 +41,8 @@ const intIn = (min: number, max: number, what: string) =>
     .trim()
     .min(1, `${what} is required`)
     .refine((v) => /^\d+$/.test(v) && Number(v) >= min && Number(v) <= max, `${what} must be a whole number from ${min} to ${max}`)
+
+const priceOk = (v: string) => v === "" || (!Number.isNaN(Number(v)) && Number(v) >= 0 && Number(v) <= 1000)
 
 const schema = z
   .object({
@@ -50,10 +64,15 @@ const schema = z
     max_tokens: intIn(64, 32000, "Max tokens"),
     timeout_s: intIn(1, 600, "Timeout"),
     enabled: z.boolean(),
+    price_in: z.string().trim().refine(priceOk, "Enter a price in USD, e.g. 4 or 0.25"),
+    price_out: z.string().trim().refine(priceOk, "Enter a price in USD, e.g. 20 or 1.25"),
     notes: z.string().max(1000, "Keep notes under 1000 characters"),
   })
   .superRefine((v, ctx) => {
-    if (v.provider === "vllm" || v.provider === "openai_compatible") {
+    if ((v.price_in === "") !== (v.price_out === "")) {
+      ctx.addIssue({ code: "custom", path: [v.price_in === "" ? "price_in" : "price_out"], message: "Set both prices, or leave both empty" })
+    }
+    if (v.provider !== "anthropic") {
       if (!v.base_url) ctx.addIssue({ code: "custom", path: ["base_url"], message: "Base URL is required for this provider" })
       else if (!/^https?:\/\/\S+$/.test(v.base_url))
         ctx.addIssue({ code: "custom", path: ["base_url"], message: "Use a full URL, e.g. http://localhost:8001/v1" })
@@ -61,6 +80,8 @@ const schema = z
   })
 
 type FormValues = z.infer<typeof schema>
+
+const listPrice = (v: number | null | undefined) => (v === null || v === undefined ? "e.g. 4" : `list ${v}`)
 
 function defaults(model?: ModelConfig): FormValues {
   if (model) {
@@ -77,6 +98,8 @@ function defaults(model?: ModelConfig): FormValues {
       max_tokens: String(model.max_tokens),
       timeout_s: String(model.timeout_s),
       enabled: model.enabled,
+      price_in: model.price_in_per_mtok === null ? "" : String(model.price_in_per_mtok),
+      price_out: model.price_out_per_mtok === null ? "" : String(model.price_out_per_mtok),
       notes: model.notes ?? "",
     }
   }
@@ -93,13 +116,15 @@ function defaults(model?: ModelConfig): FormValues {
     max_tokens: "1024",
     timeout_s: "60",
     enabled: true,
+    price_in: "",
+    price_out: "",
     notes: "",
   }
 }
 
 function toPayload(v: FormValues): ModelConfigInput {
-  const openaiLike = v.provider === "vllm" || v.provider === "openai_compatible"
   const anthropic = v.provider === "anthropic"
+  const openaiLike = !anthropic
   return {
     name: v.name.trim(),
     provider: v.provider,
@@ -113,6 +138,9 @@ function toPayload(v: FormValues): ModelConfigInput {
     max_tokens: Number(v.max_tokens),
     timeout_s: Number(v.timeout_s),
     enabled: v.enabled,
+    // local models are free; empty on a cloud model = the known list price
+    price_in_per_mtok: v.provider !== "vllm" && v.price_in !== "" ? Number(v.price_in) : null,
+    price_out_per_mtok: v.provider !== "vllm" && v.price_out !== "" ? Number(v.price_out) : null,
     notes: v.notes.trim(),
   }
 }
@@ -134,7 +162,7 @@ export function ModelFormSheet({
           <SheetDescription>
             {model
               ? "Changes apply to the next triage call. Running batches keep the settings they started with."
-              : "Register a local vLLM model, a cloud API, or the offline mock classifier."}
+              : "Register a local vLLM model or a cloud API."}
           </SheetDescription>
         </SheetHeader>
         <ModelForm key={model?.id ?? "new"} model={model} onDone={() => onOpenChange(false)} />
@@ -148,7 +176,7 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
   const { data: meta } = useMeta()
   const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: defaults(model), mode: "onChange" })
   const provider = useWatch({ control: form.control, name: "provider" })
-  const openaiLike = provider === "vllm" || provider === "openai_compatible"
+  const openaiLike = provider !== "anthropic"
 
   const save = useMutation({
     mutationFn: (v: FormValues) =>
@@ -164,17 +192,11 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
   const onProviderChange = (p: Provider) => {
     form.setValue("provider", p, { shouldValidate: true, shouldDirty: true })
     const v = form.getValues()
-    if (p === "anthropic") {
-      if (!v.api_key_env) form.setValue("api_key_env", "ANTHROPIC_API_KEY", { shouldValidate: true })
-      form.setValue("supports_logprobs", false)
-    } else if (p === "vllm") {
-      if (!v.base_url) form.setValue("base_url", "http://localhost:8001/v1", { shouldValidate: true })
-      if (v.api_key_env === "ANTHROPIC_API_KEY") form.setValue("api_key_env", "", { shouldValidate: true })
-      form.setValue("supports_logprobs", true)
-    } else if (p === "openai_compatible") {
-      if (v.base_url.includes("localhost")) form.setValue("base_url", "", { shouldValidate: true })
-      if (v.api_key_env === "ANTHROPIC_API_KEY" || !v.api_key_env) form.setValue("api_key_env", "OPENAI_API_KEY", { shouldValidate: true })
-    }
+    const preset = PRESETS[p]
+    // Replace what another provider's preset filled in; keep anything the admin typed.
+    if (PRESET_URLS.includes(v.base_url)) form.setValue("base_url", preset.base_url)
+    if (PRESET_ENVS.includes(v.api_key_env)) form.setValue("api_key_env", preset.env)
+    form.setValue("supports_logprobs", p === "vllm")
     form.trigger()
   }
 
@@ -223,11 +245,9 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
                 <FormDescription>
                   {model
                     ? "The provider can't be changed after creation; add a new model instead."
-                    : provider === "mock"
-                      ? "Offline keyword classifier for development and demos. No network calls."
-                      : provider === "vllm"
-                        ? "Runs on-prem; ticket text never leaves the server."
-                        : "Cloud provider: ticket text is sent to an external API."}
+                    : provider === "vllm"
+                      ? "Runs on-prem; ticket text never leaves the server. No token cost."
+                      : "Cloud provider: ticket text is sent to an external API and billed per token."}
                 </FormDescription>
               </FormItem>
             )}
@@ -242,7 +262,7 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
                 <FormControl>
                   <Input
                     className="font-mono text-sm"
-                    placeholder={provider === "anthropic" ? "claude-opus-5-5" : provider === "mock" ? "mock-keywords" : "zain-triage-lora"}
+                    placeholder={PRESETS[provider].model}
                     spellCheck={false}
                     autoCapitalize="off"
                     {...field}
@@ -269,7 +289,7 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
                     <FormControl>
                       <Input
                         className="font-mono text-sm"
-                        placeholder={provider === "vllm" ? "http://localhost:8001/v1" : "https://api.example.com/v1"}
+                        placeholder={PRESETS[provider].base_url || "https://api.example.com/v1"}
                         spellCheck={false}
                         autoCapitalize="off"
                         {...field}
@@ -290,7 +310,7 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
                         API key env var <span className="text-muted-foreground font-normal">(optional)</span>
                       </FormLabel>
                       <FormControl>
-                        <Input className="font-mono text-sm" placeholder="VLLM_API_KEY" spellCheck={false} {...field} />
+                        <Input className="font-mono text-sm" placeholder={PRESETS[provider].env || "VLLM_API_KEY"} spellCheck={false} {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
@@ -424,6 +444,42 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
             />
           </div>
 
+          {provider !== "vllm" ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-3">
+                <FormField
+                  control={form.control}
+                  name="price_in"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Input price</FormLabel>
+                      <FormControl>
+                        <Input inputMode="decimal" placeholder={listPrice(model?.effective_price_in)} className="tabular-nums" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="price_out"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Output price</FormLabel>
+                      <FormControl>
+                        <Input inputMode="decimal" placeholder={listPrice(model?.effective_price_out)} className="tabular-nums" {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+              <p className="text-muted-foreground text-xs">
+                USD per 1M tokens, used for batch cost estimates. Leave empty to use the list price of known Claude models.
+              </p>
+            </div>
+          ) : null}
+
           <FormField
             control={form.control}
             name="enabled"
@@ -431,10 +487,10 @@ function ModelForm({ model, onDone }: { model?: ModelConfig; onDone: () => void 
               <FormItem className="flex items-start justify-between gap-4 rounded-lg border p-3">
                 <div className="space-y-1">
                   <FormLabel>Enabled</FormLabel>
-                  <FormDescription>Disabled models are hidden from batch and re-triage menus.</FormDescription>
+                  <FormDescription>Disabled models leave the live order and are hidden from batch and re-triage menus.</FormDescription>
                 </div>
                 <FormControl>
-                  <Switch checked={field.value} onCheckedChange={field.onChange} disabled={model?.is_default} />
+                  <Switch checked={field.value} onCheckedChange={field.onChange} />
                 </FormControl>
               </FormItem>
             )}

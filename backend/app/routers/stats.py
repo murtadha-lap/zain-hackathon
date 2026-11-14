@@ -9,7 +9,7 @@ from sqlmodel import Session, select
 from ..db import get_session
 from ..deps import require_admin, require_staff
 from ..enums import CATEGORIES, PRIORITY_LABELS, STATUS_LABELS
-from ..models import Batch, Decision, Ticket, Triage, User, utcnow
+from ..models import Batch, Decision, ModelConfig, Ticket, Triage, User, utcnow
 from ..schemas import MyStatsOut, OverviewOut
 from ..serializers import batch_out
 from ..services.pipeline import as_utc
@@ -80,6 +80,7 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
     histogram = [{"bucket": f"{i / 10:.1f}-{(i + 1) / 10:.1f}", "count": hist[i]} for i in range(10)]
 
     recent = session.exec(select(Batch).order_by(Batch.id.desc()).limit(5)).all()
+    providers = {m.id: m.provider for m in session.exec(select(ModelConfig)).all()}
     return {
         "tickets_total": total,
         "by_status": by_status,
@@ -93,7 +94,7 @@ def overview(session: Session = Depends(get_session), _=Depends(require_admin)):
         "median_resolution_s": median_resolution,
         "daily": daily,
         "confidence_histogram": histogram,
-        "recent_batches": [batch_out(b) for b in recent],
+        "recent_batches": [batch_out(b, providers.get(b.model_config_id)) for b in recent],
     }
 
 

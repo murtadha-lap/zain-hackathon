@@ -160,10 +160,6 @@ function LoginForm() {
           })}
         </div>
       </div>
-
-      <p className="text-muted-foreground text-center text-sm">
-        Customers write to the support Telegram bot. This sign-in is for staff only.
-      </p>
     </div>
   )
 }

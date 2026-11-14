@@ -63,7 +63,11 @@ class ModelConfig(SQLModel, table=True):
     effort: str | None = Field(default=None, max_length=16)
     use_fallbacks: bool = Field(default=False)
     enabled: bool = Field(default=True)
-    is_default: bool = Field(default=False)
+    # Position in the live fallback order (1 = tried first). None = not used for live tickets.
+    live_priority: int | None = Field(default=None)
+    # USD per 1M tokens. Local (vLLM) models are always free; None on a cloud model = use the known list price.
+    price_in_per_mtok: float | None = Field(default=None)
+    price_out_per_mtok: float | None = Field(default=None)
     notes: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -147,6 +151,8 @@ class Triage(SQLModel, table=True):
     tokens_out: int | None = Field(default=None)
     raw_output: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    # Live fallback: models tried before this one that failed, [{model_name, error}].
+    fallback_errors: list | None = Field(default=None, sa_column=Column(JSON))
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -203,3 +209,41 @@ class Batch(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow)
     started_at: datetime | None = Field(default=None)
     finished_at: datetime | None = Field(default=None)
+    # Evaluation run over the dataset's test split (never touches live tickets).
+    dataset: str | None = Field(default=None, max_length=32)
+    tokens_in: int | None = Field(default=None)
+    tokens_out: int | None = Field(default=None)
+    cost_usd: float | None = Field(default=None)
+    est_cost_usd: float | None = Field(default=None)
+    latency_p50_ms: int | None = Field(default=None)
+    latency_p95_ms: int | None = Field(default=None)
+
+
+class BatchItem(SQLModel, table=True):
+    """One test-split row in an evaluation batch and the model's answer for it."""
+
+    __tablename__ = "batch_items"
+
+    id: int | None = Field(default=None, primary_key=True)
+    batch_id: int = Field(index=True)
+    external_id: str | None = Field(default=None, max_length=64)
+    text: str = Field(sa_column=Column(Text, nullable=False))
+    ticket_created_at: datetime | None = Field(default=None)
+    gold: dict | None = Field(default=None, sa_column=Column(JSON))
+    status: str = Field(default="pending", max_length=16)  # pending | done | failed
+    category: str | None = Field(default=None, max_length=64)
+    secondary_category: str | None = Field(default=None, max_length=64)
+    priority: str | None = Field(default=None, max_length=16)
+    fields: dict | None = Field(default=None, sa_column=Column(JSON))
+    raw_fields: dict | None = Field(default=None, sa_column=Column(JSON))
+    flags: list | None = Field(default=None, sa_column=Column(JSON))
+    confidence: float | None = Field(default=None)
+    decision: str | None = Field(default=None, max_length=16)
+    escalation_reason: str | None = Field(default=None, max_length=32)
+    team_key: str | None = Field(default=None, max_length=64)
+    draft_reply: str = Field(default="", sa_column=Column(Text, nullable=False, default=""))
+    latency_ms: int | None = Field(default=None)
+    tokens_in: int | None = Field(default=None)
+    tokens_out: int | None = Field(default=None)
+    cost_usd: float | None = Field(default=None)
+    error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))

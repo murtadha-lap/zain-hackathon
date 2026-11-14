@@ -19,7 +19,7 @@ This file is the single source of truth for the HTTP API. Backend (`backend/`, F
 | `Flag` | `missing_reference`, `amount_unit_inferred`, `mixed_issue`, `instruction_in_text`, `ambiguous_category`, `money_already_gone` |
 | `TicketStatus` | `new` (waiting for triage), `processing` (model running), `routed` (passed all checks → team queue), `escalated` (needs a human agent), `resolved` (reply sent), `closed` (closed without reply) |
 | `EscalationReason` | `low_confidence`, `no_confidence`, `mixed_issue`, `instruction_in_text`, `ambiguous_category`, `grounding_failed`, `model_error`, `manual` |
-| `Provider` | `vllm` (local, OpenAI-compatible server), `openai_compatible` (cloud, any OpenAI-compatible API), `anthropic` (Claude API), `mock` (offline keyword classifier, dev/demo only) |
+| `Provider` | `vllm` (local, OpenAI-compatible server), `openai_compatible` (cloud, any OpenAI-compatible API), `anthropic` (Claude API), `google` / `groq` / `openrouter` (cloud, OpenAI-compatible endpoint with a preset base URL) |
 | `CheckName` | `schema`, `grounding`, `confidence`, `single_issue` |
 | `DecisionAction` | `relabel`, `route`, `approve`, `escalate`, `close`, `retriage`, `assign`, `reopen`, `draft_saved` |
 | `BatchStatus` | `queued`, `running`, `completed`, `failed` |
@@ -60,7 +60,11 @@ ModelConfig = {
   temperature: number | null, max_tokens: number, timeout_s: number,
   effort: "low" | "medium" | "high" | null,   // anthropic only
   use_fallbacks: boolean,           // anthropic only: server-side refusal fallback
-  enabled: boolean, is_default: boolean, notes: string,
+  enabled: boolean, notes: string,
+  live_priority: number | null,     // position in the live fallback order (1 = first); null = not used live
+  price_in_per_mtok: number | null, price_out_per_mtok: number | null,  // USD per 1M tokens; null = list price
+  is_free: boolean,                 // local (vllm): no token cost
+  effective_price_in: number | null, effective_price_out: number | null, // used for cost; null = unknown
   created_at: string, updated_at: string
 }
 
@@ -68,8 +72,8 @@ Settings = {
   confidence_threshold: number,       // 0..1, chosen on the validation split
   prompt_version: string,             // e.g. "triage_v1"
   escalate_without_confidence: boolean, // model without logprobs → escalate (default true)
-  auto_triage: boolean,               // triage new customer tickets immediately with the default model
-  allow_cloud_for_live_tickets: boolean, // default false: cloud models only run on uploaded/synthetic tickets
+  auto_triage: boolean,               // triage new Telegram tickets immediately with the live order
+  allow_cloud_for_live_tickets: boolean, // default false: cloud models in the live order are skipped for live tickets
   max_retries: number,                // retries on invalid model output, default 1
   batch_concurrency: number           // parallel model calls per batch, default 8
 }
@@ -131,18 +135,42 @@ Only staff call the API. Customers write to the Telegram bot; their messages bec
 ```ts
 Batch = {
   id: number, name: string, model_config_id: number, model_name: string, status: BatchStatus,
-  source: "live" | "upload", total: number, processed: number, routed: number, escalated: number, failed: number,
+  provider: Provider | null, is_free: boolean,
+  dataset: "test" | string,   // "test" = the test split; older rows: "live" / "upload"
+  total: number, processed: number, routed: number, escalated: number, failed: number,  // failed = no usable model answer
   avg_confidence: number | null, per_team: Record<string, number>, escalation_reasons: Record<string, number>,
-  eval: null | {              // present when tickets carry gold labels (uploaded dataset rows)
+  eval: null | {              // against the test split's gold labels
     n: number, category_accuracy: number, macro_f1: number, field_exact: number,
     invented_refs: number, escalation_agreement: number,
+    routed_accuracy: number | null,    // of items that passed every check, share with the gold category
+    escalation_recall: number | null,  // of items with gold escalate, share the pipeline escalated
     confusions: { gold: Category, predicted: Category, count: number }[],   // top 10
     per_category: { category: Category, precision: number, recall: number, f1: number, support: number }[]
   },
+  tokens_in: number | null, tokens_out: number | null,
+  cost_usd: number | null,     // API token usage × price; 0 for local; null = price unknown
+  est_cost_usd: number | null, // estimate made before the run
+  latency_p50_ms: number | null, latency_p95_ms: number | null,
   error: string | null, created_by_name: string, created_at: string,
   started_at: string | null, finished_at: string | null, duration_s: number | null
 }
+
+BatchItem = {                  // one test-split row and the model's answer (not a ticket)
+  id: number, external_id: string | null, text: string, status: "pending" | "done" | "failed",
+  gold_category: Category | null, gold_escalate: boolean | null,
+  category: Category | null, secondary_category: Category | null, priority: Priority | null,
+  fields: ExtractedFields | null, flags: Flag[], confidence: number | null,
+  decision: "routed" | "escalated" | null, escalation_reason: EscalationReason | null, team_key: string | null,
+  correct: boolean | null, latency_ms: number | null, tokens_in: number | null, tokens_out: number | null,
+  cost_usd: number | null, error: string | null
+}
+
+BatchEstimate = { items: number, is_free: boolean, price_in_per_mtok: number | null, price_out_per_mtok: number | null,
+                  tokens_in_per_item: number, tokens_out_per_item: number, basis: "history" | "rough",
+                  est_cost_usd: number | null }
 ```
+
+`Triage` also carries `fallback_errors: {model_name, error}[]`: models of the live order that failed before the one that answered.
 
 ## Endpoints
 
@@ -209,8 +237,8 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 | GET | `/api/models` | → `ModelConfig[]` (staff may call; used by the re-triage menu) |
 | POST | `/api/models` | `ModelConfig` without id/timestamps/derived fields → `ModelConfig` |
 | PATCH | `/api/models/{id}` | partial → `ModelConfig` |
-| DELETE | `/api/models/{id}` | → `{"ok": true}` · 409 if it is the default |
-| POST | `/api/models/{id}/default` | → `ModelConfig` (unsets the previous default) |
+| DELETE | `/api/models/{id}` | → `{"ok": true}` (leaves the live order) |
+| PUT | `/api/models/live-order` | `{model_ids: number[]}` (first = tried first; others leave the order) → `ModelConfig[]` · 400 for a disabled model or a duplicate |
 | POST | `/api/models/{id}/test` | `{text?}` (default: a built-in sample ticket) → `{ok: boolean, latency_ms: number, message: string, triage: Triage | null}` (not saved) |
 
 ### Tickets
@@ -226,7 +254,8 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 | POST | `/api/tickets/{id}/escalate` | team_member, admin | `{note}` → `TicketDetail` (status `escalated`, reason `manual`) |
 | POST | `/api/tickets/{id}/close` | staff | `{note?}` → `TicketDetail` |
 | POST | `/api/tickets/{id}/assign` | staff | `{user_id: number | null}` (`null` = unassign; agents/team may only assign themselves) → `TicketDetail` |
-| POST | `/api/tickets/{id}/retriage` | agent, admin | `{model_config_id?}` → `TicketDetail` (runs synchronously, new `Triage` row) |
+| POST | `/api/tickets/{id}/retriage` | agent, admin | `{model_config_id?}` (none = the live order with fallback) → `TicketDetail` (runs synchronously, new `Triage` row) |
+| POST | `/api/tickets/triage-waiting` | admin | → `{queued: number}`: triages every `new` ticket with the live order, in the background |
 
 Nothing is ever sent to a customer without a human calling `approve`.
 
@@ -236,9 +265,9 @@ Nothing is ever sent to a customer without a human calling `approve`.
 |---|---|---|
 | GET | `/api/batches` | → `Batch[]` (newest first) |
 | GET | `/api/batches/{id}` | → `Batch` (poll every 2 s while `queued`/`running`) |
-| POST | `/api/batches` | `{name?, model_config_id?, ticket_ids?: number[], statuses?: TicketStatus[] (default ["new"])}` → `Batch` (runs in background) |
-| POST | `/api/batches/upload` | multipart: `file` (`.jsonl`, `.json` array, or `.csv` with column `text`, optional `channel`, `created_at`, `customer_email`; dataset rows in `schemas/ticket.schema.json` format keep their `labels` as gold), `model_config_id?`, `name?`, `run` (`true`/`false`, default true) → `Batch` (tickets are marked `is_synthetic=true`, source `upload`) |
-| GET | `/api/batches/{id}/tickets` | → `Page<TicketListItem>` |
+| GET | `/api/batches/estimate?model_config_id=` | → `BatchEstimate` · 503 if the test split can't be loaded or downloaded |
+| POST | `/api/batches` | `{model_config_id, name?}` → `Batch`: runs that model over the test split in the background; never touches tickets |
+| GET | `/api/batches/{id}/items` | query `filter` (`all`, `wrong`, `escalated`, `failed`), `page`, `page_size` → `Page<BatchItem>` |
 
 ### Export (admin)
 
@@ -249,7 +278,7 @@ Nothing is ever sent to a customer without a human calling `approve`.
 
 ## Pipeline (what happens to one ticket)
 
-1. Build messages: system prompt `backend/app/prompts/{prompt_version}.md` with `{created_at}` filled, user message = ticket text (data only, never instructions).
+1. Build messages: system prompt from the `system_prompt` setting with `{created_at}` filled, user message = ticket text (data only, never instructions).
 2. Call the model with JSON-schema constrained output (`model_output_schema`: `category` first, then `secondary_category, priority, fields, flags, draft_reply`). vLLM / OpenAI-compatible: `response_format={"type": "json_schema", ...}`, `logprobs=True, top_logprobs=5`. Anthropic: `output_config.format` json_schema, `effort` from config, no temperature.
 3. Parse + validate (Pydantic). Invalid → retry `max_retries` times → else escalate `model_error`.
 4. Confidence: `exp(sum of logprobs of the tokens forming the category value)`; `category_probs` from top_logprobs at the first value token. `null` when the provider gives no logprobs.

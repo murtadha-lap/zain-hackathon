@@ -50,7 +50,7 @@ export const NAV: NavGroup[] = [
         title: "Assigned to me",
         href: "/app/tickets?assignee=me",
         icon: UserCheck,
-        roles: ["agent", "team_member", "admin"],
+        roles: ["agent", "team_member"],
         badge: "assigned_to_me",
       },
       {

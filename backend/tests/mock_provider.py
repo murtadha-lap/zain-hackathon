@@ -1,4 +1,4 @@
-"""Mock provider - deterministic OFFLINE keyword classifier. DEV / DEMO ONLY.
+"""Keyword test provider - deterministic OFFLINE keyword classifier, used only by the test suite.
 
 It imitates a real model: it returns the same JSON text a constrained model would return and fake
 per-token logprobs, so the output goes through exactly the same parse / confidence / checks code.
@@ -14,7 +14,7 @@ import time
 import zlib
 from datetime import date, datetime, timedelta, timezone
 
-from .base import LLMResult, ProviderConfig, TokenLogprob
+from app.llm.base import LLMResult, ProviderConfig, TokenLogprob
 
 MOCK_LABEL = "mock (dev only)"
 IRAQ_TZ = timezone(timedelta(hours=3))

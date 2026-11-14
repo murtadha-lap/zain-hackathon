@@ -85,9 +85,6 @@ export function TriageHistorySheet({
                           <ProviderBadge provider={t.provider} />
                         </span>
                       </Row>
-                      <Row label="Prompt">
-                        <span className="font-mono text-xs">{t.prompt_version}</span>
-                      </Row>
                       <Row label="Ran at">{dateTime(t.created_at)}</Row>
                       <Row label="Latency">
                         <span className="tabular-nums">

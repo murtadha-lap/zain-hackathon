@@ -1,7 +1,7 @@
 "use client"
 
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Cloud, Cpu, FlaskConical, Info, Plus, Server, Trash2 } from "lucide-react"
+import { Cloud, Cpu, Info, Plus, Server, Trash2 } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
 import { toast } from "sonner"
@@ -9,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { EmptyState, PageHeader } from "@/components/shared/page"
 import { ConfirmDialog, QueryError, useDialogTarget } from "@/components/admin/common"
+import { LiveOrderCard } from "@/components/admin/live-order"
 import { ModelCard, ModelCardSkeleton, type ModelCardActions } from "@/components/admin/model-card"
 import { ModelFormSheet } from "@/components/admin/model-form"
 import { ModelTestDialog } from "@/components/admin/model-test-dialog"
@@ -28,16 +29,9 @@ const SECTIONS: { key: string; title: string; description: string; icon: React.E
   {
     key: "cloud",
     title: "Cloud",
-    description: "External APIs. Used for uploaded synthetic tickets and comparisons.",
+    description: "External APIs, paid per token. Always available for batches on the test split.",
     icon: Cloud,
-    match: (m) => m.provider === "openai_compatible" || m.provider === "anthropic",
-  },
-  {
-    key: "dev",
-    title: "Development",
-    description: "Offline mock classifier for demos and tests.",
-    icon: FlaskConical,
-    match: (m) => m.provider === "mock",
+    match: (m) => m.provider !== "vllm",
   },
 ]
 
@@ -66,16 +60,6 @@ export default function ModelsPage() {
     onSettled: () => qc.invalidateQueries({ queryKey: qk.models }),
   })
 
-  const setDefault = useMutation({
-    mutationFn: (m: ModelConfig) => api.post<ModelConfig>(`/models/${m.id}/default`),
-    onMutate: (m) => ({ toastId: toast.loading(`Making ${m.name} the default…`) }),
-    onSuccess: (m, _, ctx) => {
-      toast.success("Default model changed", { id: ctx?.toastId, description: `${m.name} is now used for auto-triage and new batches.` })
-    },
-    onError: (err, _, ctx) => toast.error("Couldn't change the default", { id: ctx?.toastId, description: errorMessage(err) }),
-    onSettled: () => qc.invalidateQueries({ queryKey: qk.models }),
-  })
-
   const remove = useMutation({
     mutationFn: (m: ModelConfig) => api.delete(`/models/${m.id}`),
     onSuccess: (_, m) => {
@@ -92,7 +76,6 @@ export default function ModelsPage() {
       setFormOpen(true)
     },
     onTest: (m) => testing.show(m),
-    onSetDefault: (m) => setDefault.mutate(m),
     onDelete: (m) => deleting.show(m),
     onToggle: (m, enabled) => toggle.mutate({ m, enabled }),
   }
@@ -121,7 +104,7 @@ export default function ModelsPage() {
         <AlertTitle>Where ticket text goes</AlertTitle>
         <AlertDescription>
           <p>
-            Cloud models only process uploaded synthetic tickets unless <strong className="text-foreground font-medium">Allow cloud for live tickets</strong> is
+            Cloud models only run live Telegram tickets when <strong className="text-foreground font-medium">Allow cloud for live tickets</strong> is
             on in{" "}
             <Link href="/app/admin/settings" className="text-foreground underline underline-offset-2">
               Settings
@@ -132,8 +115,8 @@ export default function ModelsPage() {
                 (currently {settings.allow_cloud_for_live_tickets ? "on" : "off"})
               </span>
             ) : null}
-            . Local models are served with vLLM (see <code className="font-mono text-xs">docs/vllm.md</code>); each LoRA adapter name is its own
-            model id.
+            ; batches on the test split can always use them. Local models are served with vLLM (see{" "}
+            <code className="font-mono text-xs">docs/vllm.md</code>), cost nothing per token, and each LoRA adapter name is its own model id.
           </p>
         </AlertDescription>
       </Alert>
@@ -150,7 +133,7 @@ export default function ModelsPage() {
         <EmptyState
           icon={Cpu}
           title="No models configured"
-          description="Add a local vLLM model (or the mock classifier for a quick demo) to start triaging tickets."
+          description="Add a local vLLM model to start triaging tickets, then put it in the live order."
           action={
             <Button onClick={openAdd}>
               <Plus className="size-4" /> Add model
@@ -158,7 +141,9 @@ export default function ModelsPage() {
           }
         />
       ) : (
-        SECTIONS.map((s) => {
+        <>
+        <LiveOrderCard models={list} settings={settings} />
+        {SECTIONS.map((s) => {
           const items = list.filter(s.match)
           if (!items.length) return null
           const Icon = s.icon
@@ -180,7 +165,8 @@ export default function ModelsPage() {
               </div>
             </section>
           )
-        })
+        })}
+        </>
       )}
 
       <ModelFormSheet open={formOpen} onOpenChange={setFormOpen} model={editing} />
@@ -192,8 +178,8 @@ export default function ModelsPage() {
         title={`Delete ${deleting.target?.name ?? "model"}?`}
         description={
           <p>
-            The configuration is removed and the model disappears from batch and re-triage menus. Past triages keep the model name
-            and id they were made with. This can&apos;t be undone.
+            The configuration is removed, it leaves the live order, and it disappears from batch and re-triage menus. Past triages
+            keep the model name and id they were made with. This can&apos;t be undone.
           </p>
         }
         confirmLabel="Delete model"

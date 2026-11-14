@@ -71,6 +71,8 @@ def compute_eval(items: list[EvalItem]) -> dict | None:
             invented += 1
 
     agree = sum(1 for i in items if bool(i.gold.get("escalate")) == i.escalated)
+    routed = [i for i in items if not i.escalated]
+    should_escalate = [i for i in items if i.gold.get("escalate")]
 
     return {
         "n": n,
@@ -79,6 +81,12 @@ def compute_eval(items: list[EvalItem]) -> dict | None:
         "field_exact": round(field_exact, 4),
         "invented_refs": invented,
         "escalation_agreement": round(agree / n, 4),
+        "routed_accuracy": (
+            round(sum(1 for i in routed if i.pred_category == i.gold["category"]) / len(routed), 4) if routed else None
+        ),
+        "escalation_recall": (
+            round(sum(1 for i in should_escalate if i.escalated) / len(should_escalate), 4) if should_escalate else None
+        ),
         "confusions": [
             {"gold": g, "predicted": p, "count": c}
             for (g, p), c in sorted(confusions.items(), key=lambda kv: (-kv[1], kv[0]))[:10]

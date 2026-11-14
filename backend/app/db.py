@@ -1,6 +1,6 @@
 from collections.abc import Iterator
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlmodel import Session, SQLModel, create_engine
 
@@ -43,7 +43,32 @@ def configure_engine(url: str) -> Engine:
 def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
-    SQLModel.metadata.create_all(get_engine())
+    engine = get_engine()
+    SQLModel.metadata.create_all(engine)
+    _sync_columns(engine)
+
+
+# Columns removed from the models that an older database may still have (dropped at startup).
+LEGACY_COLUMNS = {"model_configs": ["is_default"]}
+
+
+def _sync_columns(engine: Engine) -> None:
+    """Tiny migration: add columns that are new in the models, drop legacy ones. New columns are nullable."""
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table in SQLModel.metadata.sorted_tables:
+            if not insp.has_table(table.name):
+                continue
+            have = {c["name"] for c in insp.get_columns(table.name)}
+            for col in table.columns:
+                if col.name not in have:
+                    conn.execute(text(f"ALTER TABLE {table.name} ADD COLUMN {col.name} {col.type.compile(dialect=engine.dialect)}"))
+            for name in LEGACY_COLUMNS.get(table.name, []):
+                if name in have:
+                    conn.execute(text(f"ALTER TABLE {table.name} DROP COLUMN {name}"))
+        if insp.has_table("model_configs"):
+            # the offline mock provider was removed; past triages keep its name as history
+            conn.execute(text("DELETE FROM model_configs WHERE provider = 'mock'"))
 
 
 def drop_db() -> None:

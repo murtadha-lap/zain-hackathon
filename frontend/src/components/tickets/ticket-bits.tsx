@@ -113,9 +113,13 @@ export function useAssign(ticketId: number) {
 }
 
 // Inline "Assign to me" for list rows; never triggers the row click.
+// Admins don't pick up tickets themselves, so they just see "Unassigned".
 export function AssignToMeButton({ ticketId, className }: { ticketId: number; className?: string }) {
   const { data: me } = useMe()
   const assign = useAssign(ticketId)
+  if (me?.role === "admin") {
+    return <span className={cn("text-muted-foreground text-xs whitespace-nowrap", className)}>Unassigned</span>
+  }
   return (
     <Button
       variant="outline"

@@ -77,7 +77,7 @@ curl -s http://localhost:8001/v1/chat/completions -H 'Content-Type: application/
 }' | python -c "import sys,json; r=json.load(sys.stdin); c=r['choices'][0]; print(c['message']['content']); print([(t['token'], round(t['logprob'],3)) for t in c['logprobs']['content'][:8]])"
 ```
 
-The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is `backend/app/prompts/triage_v1.md`. The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
+The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is in Admin → Settings (default: `DEFAULT_SYSTEM_PROMPT` in `backend/app/services/routing.py`). The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
 
 ## 5. GPU / memory notes (4B model, one GPU)
 
@@ -102,4 +102,4 @@ Go to Admin, then Models, then Add model:
 | max_tokens | 1024 |
 | api_key_env | empty, or the env var name if the server uses `--api-key` |
 
-The seed already creates both vLLM rows, disabled. Enable one, then press **Test**. That calls `POST /api/models/{id}/test`, which runs the full pipeline on a sample ticket without saving it and shows the category, confidence, checks and draft. Once the test passes, you can **Set as default** (new customer tickets are then auto-triaged with it), pick the model in the ticket re-triage menu, or run a batch with it. To compare the LoRA with the base model, upload `data/val.jsonl` as a batch once per model: each batch reports accuracy, macro F1, field exact match and escalation agreement against the gold labels.
+The seed already creates both vLLM rows, enabled and in the live order (LoRA first, base second). Press **Test** on one. That calls `POST /api/models/{id}/test`, which runs the full pipeline on a sample ticket without saving it and shows the category, confidence, checks and draft. Once the test passes, set its place in **Live order** (new Telegram tickets try model 1 first and fall back to the next only when one fails), pick it in the ticket re-triage menu, or run a batch with it. To compare the LoRA with the base model, run a batch once per model: each runs over the test split and reports accuracy, macro F1, field exact match, escalation agreement, auto-routed accuracy, escalation recall and latency (local models cost nothing).

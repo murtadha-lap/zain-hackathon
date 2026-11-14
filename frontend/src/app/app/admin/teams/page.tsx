@@ -26,8 +26,7 @@ import type { Category, Team } from "@/lib/types"
 
 function TeamCard({ team, categories, onEdit, onDelete }: { team: Team; categories: Category[]; onEdit: () => void; onDelete: () => void }) {
   return (
-    <Card className="relative gap-4 overflow-hidden">
-      <div className="absolute inset-x-0 top-0 h-1" style={{ background: team.color }} aria-hidden />
+    <Card className="gap-4">
       <CardHeader>
         <CardTitle className="flex min-w-0 items-center gap-3">
           <div

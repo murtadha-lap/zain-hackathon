@@ -7,7 +7,6 @@ from sqlmodel import Session, select
 
 from ..db import get_session
 from ..deps import get_current_user, require_roles, require_staff
-from ..enums import STAFF_ROLES
 from ..models import Decision, Message, Team, Ticket, User, utcnow
 from ..schemas import (
     ApproveIn,
@@ -21,9 +20,10 @@ from ..schemas import (
     RouteIn,
     TicketDetail,
     TicketListItem,
+    TriageWaitingOut,
 )
 from ..serializers import fields_out, ticket_detail, ticket_list_items
-from ..services.pipeline import PipelineError, as_utc, triage_ticket
+from ..services.pipeline import PipelineError, as_utc, triage_ticket, triage_waiting
 from ..services.routing import route_for
 from ..services.telegram import send_ticket_reply
 
@@ -139,6 +139,16 @@ def list_tickets(
         order = [Ticket.created_at.desc(), Ticket.id.desc()]
     rows = session.exec(stmt.order_by(*order).offset((page - 1) * page_size).limit(page_size)).all()
     return {"items": ticket_list_items(session, list(rows), user), "total": int(total), "page": page, "page_size": page_size}
+
+
+@router.post("/triage-waiting", response_model=TriageWaitingOut)
+def triage_waiting_tickets(background: BackgroundTasks, session: Session = Depends(get_session),
+                           _=Depends(require_roles("admin"))):
+    """Triage every ticket still waiting (status new) with the live order, e.g. after the models were down."""
+    ids = [i for i in session.exec(select(Ticket.id).where(Ticket.status == "new").order_by(Ticket.id)).all() if i is not None]
+    if ids:
+        background.add_task(triage_waiting, ids)
+    return {"queued": len(ids)}
 
 
 @router.get("/{ticket_id}", response_model=TicketDetail)
@@ -262,16 +272,15 @@ def close(ticket_id: int, body: CloseIn | None = None, session: Session = Depend
 
 
 @router.post("/{ticket_id}/assign", response_model=TicketDetail)
-def assign(ticket_id: int, body: AssignIn, session: Session = Depends(get_session), user: User = Depends(require_staff)):
+def assign(ticket_id: int, body: AssignIn, session: Session = Depends(get_session),
+           user: User = Depends(require_roles("agent", "team_member"))):
+    # Admins only watch the flow: they never change assignments and are never assignees.
     t = load_ticket(session, ticket_id, user)
     target = body.user_id
     if target is not None:
-        if user.role != "admin" and target != user.id:
+        if target != user.id:
             raise HTTPException(403, "You may only assign tickets to yourself")
-        assignee = session.get(User, target)
-        if assignee is None or not assignee.is_active or assignee.role not in STAFF_ROLES:
-            raise HTTPException(400, "Assignee must be an active staff user")
-    elif user.role != "admin" and t.assignee_id not in (None, user.id):
+    elif t.assignee_id not in (None, user.id):
         raise HTTPException(403, "You may only unassign yourself")
     before = {"assignee_id": t.assignee_id}
     t.assignee_id = target

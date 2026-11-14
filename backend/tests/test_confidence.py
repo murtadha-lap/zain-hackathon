@@ -3,7 +3,7 @@ import math
 from datetime import datetime
 
 from app.llm.base import TokenLogprob
-from app.llm.mock import classify, fake_token_logprobs
+from tests.mock_provider import classify, fake_token_logprobs
 from app.services.confidence import compute_confidence
 
 TEXT = '{"category": "failed_transfer", "secondary_category": null, "priority": "high"}'

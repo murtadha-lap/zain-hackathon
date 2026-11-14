@@ -1,6 +1,6 @@
 """The triage pipeline for one ticket (docs/api-contract.md, "Pipeline").
 
-1. system prompt prompts/{prompt_version}.md with {created_at}; user message = ticket text (data only)
+1. system prompt from settings (system_prompt) with {created_at}; user message = ticket text (data only)
 2. model call with JSON-schema constrained output
 3. parse + validate; invalid -> retry max_retries times -> model_error
 4. confidence from logprobs
@@ -15,7 +15,6 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from pydantic import ValidationError
 from sqlmodel import Session, select
@@ -33,9 +32,7 @@ from .routing import get_settings, route_for
 
 log = get_logger("pipeline")
 
-PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 IRAQ_TZ = timezone(timedelta(hours=3))
-_VERSION_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 class PipelineError(Exception):
@@ -61,14 +58,12 @@ def render_created_at(dt: datetime | None) -> str:
     return as_utc(dt or utcnow()).astimezone(IRAQ_TZ).isoformat(timespec="seconds")
 
 
-def load_prompt(version: str, created_at: datetime | None) -> str:
-    if not _VERSION_RE.match(version or ""):
-        raise PipelineError(f"invalid prompt_version {version!r}")
-    path = PROMPTS_DIR / f"{version}.md"
-    if not path.is_file():
-        raise PipelineError(f"prompt file not found: prompts/{version}.md")
+def render_prompt(template: str, created_at: datetime | None) -> str:
+    """The system prompt saved in Settings, with {created_at} filled in."""
+    if not (template or "").strip():
+        raise PipelineError("the system prompt is empty; set it in Settings")
     # str.replace, not .format: the prompt itself contains braces (fields{...}).
-    return path.read_text(encoding="utf-8").strip().replace("{created_at}", render_created_at(created_at))
+    return template.strip().replace("{created_at}", render_created_at(created_at))
 
 
 def parse_output(text: str) -> TriageOutput:
@@ -120,7 +115,7 @@ async def run_triage(cfg: ProviderConfig, text: str, created_at: datetime | None
     """Model call + parse + confidence + checks. Pure (no DB). Used by tickets, batches and model tests."""
     version = settings["prompt_version"]
     threshold = float(settings["confidence_threshold"])
-    system = load_prompt(version, created_at)
+    system = render_prompt(settings["system_prompt"], created_at)
     schema = triage_json_schema()
     provider = get_provider(cfg)
     attempts = 1 + max(0, int(settings.get("max_retries", 1)))
@@ -179,22 +174,30 @@ async def run_triage(cfg: ProviderConfig, text: str, created_at: datetime | None
     )
 
 
-def default_model(session: Session) -> ModelConfig | None:
-    row = session.exec(select(ModelConfig).where(ModelConfig.is_default == True)).first()  # noqa: E712
-    return row
+def live_models(session: Session) -> list[ModelConfig]:
+    """The live fallback order: enabled models with a priority, first to last."""
+    return list(session.exec(
+        select(ModelConfig)
+        .where(ModelConfig.enabled == True, ModelConfig.live_priority.is_not(None))  # noqa: E712
+        .order_by(ModelConfig.live_priority, ModelConfig.id)
+    ).all())
 
 
 def resolve_model(session: Session, model_config_id: int | None, require_enabled: bool = True) -> ModelConfig:
-    row = session.get(ModelConfig, model_config_id) if model_config_id else default_model(session)
+    row = session.get(ModelConfig, model_config_id) if model_config_id else None
     if row is None:
-        raise PipelineError("model not found" if model_config_id else "no default model configured")
+        raise PipelineError("model not found" if model_config_id else "pick a model")
     if require_enabled and not row.enabled:
         raise PipelineError(f"model '{row.name}' is disabled")
     return row
 
 
+def cloud_allowed(model: ModelConfig, ticket: Ticket, settings: dict) -> bool:
+    return not (is_cloud(model.provider) and not ticket.is_synthetic and not settings["allow_cloud_for_live_tickets"])
+
+
 def check_cloud_guard(model: ModelConfig, ticket: Ticket, settings: dict) -> None:
-    if is_cloud(model.provider) and not ticket.is_synthetic and not settings["allow_cloud_for_live_tickets"]:
+    if not cloud_allowed(model, ticket, settings):
         raise CloudNotAllowed(
             f"Cloud model '{model.name}' may only process uploaded/synthetic tickets "
             f"({ticket_ref(ticket.id)} is a live ticket). Enable 'allow_cloud_for_live_tickets' in settings to override."
@@ -210,16 +213,31 @@ class TriageOutcome:
     category: str | None
 
 
-async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batch_id: int | None = None) -> TriageOutcome:
-    """Run the pipeline on a stored ticket and persist the result (own DB sessions)."""
+async def triage_ticket(ticket_id: int, model_config_id: int | None = None) -> TriageOutcome:
+    """Run the pipeline on a stored ticket and persist the result (own DB sessions).
+
+    With a model id, only that model runs. Without one, the live fallback order runs: model 1, and only if it
+    fails (unreachable, timeout, invalid output, refusal) model 2, then 3. Low confidence is not a failure:
+    it escalates to an agent as usual. Cloud models are skipped for live tickets unless allowed in settings.
+    """
     with new_session() as s:
         settings = get_settings(s)
         ticket = s.get(Ticket, ticket_id)
         if ticket is None:
             raise PipelineError(f"ticket {ticket_id} not found")
-        model = resolve_model(s, model_config_id, require_enabled=True)
-        check_cloud_guard(model, ticket, settings)
-        cfg = ProviderConfig.from_row(model)
+        if model_config_id:
+            model = resolve_model(s, model_config_id, require_enabled=True)
+            check_cloud_guard(model, ticket, settings)
+            chain = [model]
+        else:
+            ordered = live_models(s)
+            chain = [m for m in ordered if cloud_allowed(m, ticket, settings)]
+            if not chain:
+                raise PipelineError(
+                    "no model in the live order can run this ticket (cloud models need 'allow cloud for live tickets')"
+                    if ordered else "no model in the live order: add one in Admin → Models"
+                )
+        cfgs = [ProviderConfig.from_row(m) for m in chain]
         prev_status = ticket.status
         text, created_at = ticket.text, ticket.created_at
         ticket.status = "processing"
@@ -227,8 +245,14 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
         s.add(ticket)
         s.commit()
 
+    attempts: list[dict] = []
     try:
-        comp = await run_triage(cfg, text, created_at, settings)
+        for i, cfg in enumerate(cfgs):
+            comp = await run_triage(cfg, text, created_at, settings)
+            if comp.error is None or i == len(cfgs) - 1:
+                break
+            attempts.append({"model_name": cfg.name, "error": comp.error})
+            log.warning(mask_pii(f"triage {ticket_ref(ticket_id)}: {cfg.name} failed ({comp.error}), trying the next model"))
     except Exception:
         with new_session() as s:
             t = s.get(Ticket, ticket_id)
@@ -242,7 +266,6 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
         ticket = s.get(Ticket, ticket_id)
         triage = Triage(
             ticket_id=ticket_id,
-            batch_id=batch_id,
             model_config_id=cfg.id,
             model_name=cfg.name,
             model_id=cfg.model_id,
@@ -266,6 +289,7 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
             tokens_out=comp.tokens_out,
             raw_output=comp.raw_output,
             error=comp.error,
+            fallback_errors=attempts or None,
         )
         s.add(triage)
         s.flush()
@@ -282,8 +306,6 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
         ticket.latest_triage_id = triage.id
         ticket.triaged_at = utcnow()
         ticket.updated_at = utcnow()
-        if batch_id is not None:
-            ticket.batch_id = batch_id
         if comp.decision == "routed" and team_key:
             ticket.status = "routed"
             ticket.team_key = team_key
@@ -303,19 +325,41 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
             f"decision={outcome.decision} reason={outcome.escalation_reason} category={comp.category} "
             f"confidence={comp.confidence if comp.confidence is None else round(comp.confidence, 3)} "
             f"latency_ms={comp.latency_ms}" + (f" error={comp.error}" if comp.error else "")
+            + (f" fallbacks={len(attempts)}" if attempts else "")
         )
     )
     return outcome
 
 
 async def auto_triage_ticket(ticket_id: int) -> None:
-    """Background auto-triage for a new customer ticket (default model). Never raises."""
+    """Background auto-triage for a new Telegram ticket (live fallback order). Never raises."""
     try:
         with new_session() as s:
             if not get_settings(s)["auto_triage"]:
                 return
         await triage_ticket(ticket_id)
-    except CloudNotAllowed as e:
+    except PipelineError as e:
         log.warning(mask_pii(f"auto-triage skipped for {ticket_ref(ticket_id)}: {e}"))
     except Exception as e:  # pragma: no cover - logged, ticket stays 'new'
         log.exception(mask_pii(f"auto-triage failed for {ticket_ref(ticket_id)}: {e}"))
+
+
+async def triage_waiting(ticket_ids: list[int]) -> None:
+    """Triage tickets still waiting (status new) with the live order, a few at a time. Never raises."""
+    import asyncio
+
+    with new_session() as s:
+        concurrency = max(1, int(get_settings(s).get("batch_concurrency", 8)))
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(tid: int) -> None:
+        async with sem:
+            try:
+                await triage_ticket(tid)
+            except PipelineError as e:
+                log.warning(mask_pii(f"triage skipped for {ticket_ref(tid)}: {e}"))
+            except Exception as e:  # pragma: no cover
+                log.exception(mask_pii(f"triage failed for {ticket_ref(tid)}: {e}"))
+
+    await asyncio.gather(*(one(t) for t in ticket_ids))
+

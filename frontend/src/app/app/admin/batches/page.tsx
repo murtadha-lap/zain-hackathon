@@ -1,16 +1,16 @@
 "use client"
 
 import type { ColumnDef } from "@tanstack/react-table"
-import { AlertTriangle, CheckCircle2, Plus, Route, Upload, Workflow, XCircle } from "lucide-react"
+import { AlertTriangle, CheckCircle2, Plus, Route, Workflow, XCircle } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { DataTable } from "@/components/shared/data-table"
 import { PageHeader } from "@/components/shared/page"
-import { NewBatchDialog, UploadBatchDialog } from "@/components/admin/batch-dialogs"
-import { BatchProgress, BatchStatusBadge, isBatchActive, QueryError, SourceBadge } from "@/components/admin/common"
+import { NewBatchDialog } from "@/components/admin/batch-dialogs"
+import { BatchProgress, BatchStatusBadge, DatasetBadge, isBatchActive, QueryError } from "@/components/admin/common"
 import { useBatches } from "@/components/admin/queries"
-import { dateTime, percent, timeAgo } from "@/lib/format"
+import { dateTime, percent, timeAgo, usd } from "@/lib/format"
 import type { Batch } from "@/lib/types"
 
 function Count({ icon: Icon, value, label, className }: { icon: React.ElementType; value: number; label: string; className: string }) {
@@ -43,7 +43,7 @@ const columns: ColumnDef<Batch, unknown>[] = [
       </div>
     ),
   },
-  { accessorKey: "source", header: "Source", cell: ({ row }) => <SourceBadge source={row.original.source} /> },
+  { accessorKey: "dataset", header: "Data", cell: ({ row }) => <DatasetBadge dataset={row.original.dataset} /> },
   {
     accessorKey: "status",
     header: "Status",
@@ -74,9 +74,33 @@ const columns: ColumnDef<Batch, unknown>[] = [
     ),
   },
   {
-    accessorKey: "avg_confidence",
-    header: "Avg conf.",
-    cell: ({ row }) => <span className="tabular-nums">{percent(row.original.avg_confidence, 1)}</span>,
+    id: "accuracy",
+    header: "Accuracy",
+    cell: ({ row }) => {
+      const ev = row.original.eval
+      return ev ? (
+        <div className="tabular-nums">
+          <div className="font-medium">{percent(ev.category_accuracy, 1)}</div>
+          <div className="text-muted-foreground text-xs">F1 {ev.macro_f1.toFixed(2)}</div>
+        </div>
+      ) : (
+        <span className="text-muted-foreground">—</span>
+      )
+    },
+  },
+  {
+    id: "cost",
+    header: "Cost",
+    cell: ({ row }) => {
+      const b = row.original
+      if (b.is_free) return <span className="text-success text-sm">Free</span>
+      return (
+        <div className="tabular-nums">
+          <div className="font-medium">{b.cost_usd !== null ? usd(b.cost_usd) : "—"}</div>
+          {b.est_cost_usd !== null ? <div className="text-muted-foreground text-xs">est. {usd(b.est_cost_usd)}</div> : null}
+        </div>
+      )
+    },
   },
   {
     accessorKey: "created_by_name",
@@ -110,7 +134,7 @@ export default function BatchesPage() {
         description={
           batches.data?.length ? (
             <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>Run the model over many tickets and compare models on gold-labelled uploads.</span>
+              <span>Score one model on the test split: accuracy, safety, speed and cost. Live tickets are never touched.</span>
               {active ? (
                 <span className="text-primary inline-flex items-center gap-1 font-medium">
                   <span className="bg-primary size-1.5 animate-pulse rounded-full" /> {active} running
@@ -122,26 +146,17 @@ export default function BatchesPage() {
               )}
             </span>
           ) : (
-            "Run the model over many tickets and compare models on gold-labelled uploads."
+            "Score one model on the test split: accuracy, safety, speed and cost. Live tickets are never touched."
           )
         }
         actions={
-          <>
-            <UploadBatchDialog
-              trigger={
-                <Button variant="outline">
-                  <Upload className="size-4" /> Upload file
-                </Button>
-              }
-            />
-            <NewBatchDialog
-              trigger={
-                <Button>
-                  <Plus className="size-4" /> New batch
-                </Button>
-              }
-            />
-          </>
+          <NewBatchDialog
+            trigger={
+              <Button>
+                <Plus className="size-4" /> New batch
+              </Button>
+            }
+          />
         }
       />
 
@@ -156,24 +171,15 @@ export default function BatchesPage() {
           empty={{
             icon: Workflow,
             title: "No batches yet",
-            description: "Start a batch over new tickets, or upload a dataset (for example data/test.jsonl) to evaluate a model against gold labels.",
+            description: "Pick a model and run it over the test split to compare models on gold labels, speed and cost.",
             action: (
-              <div className="flex flex-wrap justify-center gap-2">
-                <UploadBatchDialog
-                  trigger={
-                    <Button variant="outline" size="sm">
-                      <Upload className="size-4" /> Upload file
-                    </Button>
-                  }
-                />
-                <NewBatchDialog
-                  trigger={
-                    <Button size="sm">
-                      <Plus className="size-4" /> New batch
-                    </Button>
-                  }
-                />
-              </div>
+              <NewBatchDialog
+                trigger={
+                  <Button size="sm">
+                    <Plus className="size-4" /> New batch
+                  </Button>
+                }
+              />
             ),
           }}
         />

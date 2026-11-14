@@ -6,7 +6,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
 **Dataset:** [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets) on Hugging Face: 1,200 synthetic Iraqi-dialect tickets used to train and evaluate the triage model. See [Dataset](#dataset).
 
-> **Status: MVP.** The full system runs end to end (Telegram → triage → checks → queues → approval → reply) with the offline **mock** model as the default. The fine-tuned Qwen3.5-4B model plugs in through vLLM without code changes; see [Use the real model](#use-the-real-model).
+> **Status: MVP.** The full system runs end to end (Telegram → triage → checks → queues → approval → reply). Triage runs on local Qwen3.5-4B models served by vLLM, tried in the **live order** you set in Admin → Models (model 2 runs only if model 1 fails); see [Models](#models).
 
 ## Contents
 
@@ -38,7 +38,6 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
                                                    • vLLM (local, OpenAI-compatible): several model ids / LoRA adapters
                                                    • Claude API (cloud, comparison only by default)
                                                    • any OpenAI-compatible cloud API
-                                                   • mock (offline keyword model for dev and demos)
 ```
 
 | layer | stack | folder |
@@ -58,7 +57,7 @@ Customers do not sign in. They write to the Telegram bot and get the approved re
 | --- | --- | --- |
 | Agent | `/app/inbox` | **Review queue** of tickets the model was not sure about, filterable by reason (low confidence, two problems, instruction in text, ungrounded field, …). Correct labels, route to a team, or answer. |
 | Team member | `/app/team` | Their team's queue (Transfers, Accounts, Cards, Payments, Agent network, Security, General support). Edit the draft and approve, or send the ticket back to agents. |
-| Admin | `/app/admin` | Dashboard (KPIs, daily volume, categories, confidence histogram), batches (run or upload, with evaluation against gold labels), models, users, teams and routing, threshold and settings, exports. |
+| Admin | `/app/admin` | Dashboard (KPIs, daily volume, categories, confidence histogram), batches (one model over the test split: accuracy, safety, latency and cost), models, users, teams and routing, threshold and settings, exports. |
 
 The **ticket workspace** (`/app/tickets/{id}`) is the main screen for agents and teams:
 
@@ -82,7 +81,7 @@ Ctrl+K opens a command menu (jump to a page or a ticket number); light and dark 
                                                       the team or answers           └─►  Closed: no reply needed
 ```
 
-1. A customer writes to the Telegram bot (or an admin uploads a batch). The backend calls the default model with JSON-schema constrained output (`category` first).
+1. A customer writes to the Telegram bot. The backend calls model 1 of the live order with JSON-schema constrained output (`category` first). If that model fails (server down, timeout, invalid answer), model 2 runs, then model 3.
 2. **Confidence** = probability of the category tokens from the model's logprobs, not a number the model reports about itself. The threshold is calibrated on the validation split.
 3. **Checks (code, not model):** schema valid · reference / amount / date are substrings of the ticket text (otherwise blanked) · confidence ≥ threshold · one problem only.
 4. All pass → the AI is sure: routed to the team from the routing table, with the draft. Any fail → the AI is not sure: escalated to the agents' review queue with the reason, and an agent decides the team or answers.
@@ -101,7 +100,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate                 # Linux/macOS: source .venv/bin/activate
 python -m pip install -r requirements.txt
-python -m app.seed --reset --demo      # teams, routing, models, users + 60 demo tickets triaged by the mock model
+python -m app.seed --reset --demo      # teams, routing, models, users + 60 demo Telegram tickets waiting for triage
 python -m uvicorn app.main:app --port 8000
 ```
 
@@ -125,26 +124,39 @@ The demo tickets belong to six seeded Telegram contacts (no chat linked, so appr
 
 ## Models
 
-The seed creates four model rows. Only the mock is on, so the system works with no GPU and no API key.
+The seed creates three model rows:
 
 | model | provider | address | after seeding |
 | --- | --- | --- | --- |
-| Mock (dev only) | `mock` | inside the backend, no network | **on, default** |
-| Qwen3.5-4B + LoRA (vLLM) | `vllm` | `http://localhost:8001/v1`, model id `zain-triage-lora` | off |
-| Qwen3.5-4B base (vLLM) | `vllm` | `http://localhost:8001/v1`, model id `Qwen/Qwen3.5-4B` | off |
-| Claude Opus 5.5 (cloud) | `anthropic` | Claude API, model id `claude-opus-5-5` | off |
+| Qwen3.5-4B + LoRA (vLLM) | `vllm` | `http://localhost:8001/v1`, model id `zain-triage-lora` | on, **live #1** |
+| Qwen3.5-4B base (vLLM) | `vllm` | `http://localhost:8001/v1`, model id `Qwen/Qwen3.5-4B` | on, **live #2** |
+| Claude Opus 5.5 (cloud) | `anthropic` | Claude API, model id `claude-opus-5-5`, $4 / $20 per 1M tokens | off |
 
-The mock is a keyword classifier for testing the flow; its accuracy says nothing about the real model.
+There is no offline model: until vLLM runs (or a cloud model is set up), triage fails and tickets go to the agents with reason *model error*. The demo seed leaves its tickets as *New*; press **Triage N waiting** on the admin dashboard once a model is up.
+
+### Live order (real tickets) and fallback
+
+**Admin → Models → Live order** lists the models real Telegram tickets use, in priority order. Model 1 runs first. Only when it **fails** (server down, timeout, invalid answer after retries, refusal) does model 2 run, then model 3. A low-confidence answer is not a failure: the ticket goes to an agent as usual. The ticket's triage panel says when a fallback model answered and why the earlier one failed. Cloud models in the order are skipped for live tickets unless **Allow cloud for live tickets** is on. Disabling a model removes it from the order.
 
 ### Use the real model
 
 1. Serve the model with vLLM on port 8001: [`docs/vllm.md`](docs/vllm.md). Each LoRA adapter name is its own model id, and several vLLM servers on different ports are several rows.
-2. In **Admin → Models**, switch on the vLLM row and press **Test** (it runs a sample Arabic ticket and shows the result).
-3. Press **Set as default**. New tickets and batches now go to vLLM.
+2. In **Admin → Models**, press **Test** on the vLLM row (it runs a sample Arabic ticket and shows the result).
+3. Put it in the **Live order** where you want it. New Telegram tickets now go to it.
+
+### Batches: compare models on the test split
+
+A batch runs **one** model you pick over the dataset's locked test split (`data/test.jsonl`, 200 tickets, downloaded from Hugging Face if missing). It never creates tickets or touches the queues, and the live order plays no part. Before it starts, the dialog shows the expected cost: free for a local model, or tokens × the model's price for a cloud model (estimated from the model's past calls, or from text length the first time). The batch page then shows:
+
+- outcome: how many tickets would be routed, escalated, or failed, and the escalation reasons;
+- accuracy against gold labels: category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement, the most confused category pairs;
+- safety: **auto-routed accuracy** (of the tickets sent straight to a team, how many had the right category) and **escalation recall** (of the tickets that should reach a person, how many did);
+- speed and cost: latency p50 / p95, tokens, real cost from the API's token usage, and cost per 1,000 tickets;
+- every ticket with gold vs model answer, filterable to wrong categories, escalations or failures.
 
 ### Cloud models
 
-Set the key in the backend environment before starting it (`ANTHROPIC_API_KEY`, or the variable named in the model's `api_key_env`; the database stores only the variable name, never the key). Enable the row in **Admin → Models**. Cloud models only process uploaded synthetic tickets unless **Admin → Settings → Allow cloud for live tickets** is on, because customer text must not leave the operator's server. Claude requests use server-side refusal fallback by default (a switch on the model form).
+Set the key in the backend environment before starting it (`ANTHROPIC_API_KEY`, or the variable named in the model's `api_key_env`; the database stores only the variable name, never the key). Enable the row in **Admin → Models**. Batches on the test split can always use it. Live tickets use it only when it is in the live order **and** **Admin → Settings → Allow cloud for live tickets** is on, because customer text must not leave the operator's server. Prices per 1M tokens can be set on the model (empty = the list price for known Claude models) and drive the batch cost. Claude requests use server-side refusal fallback by default (a switch on the model form).
 
 ## Telegram bot
 
@@ -184,7 +196,7 @@ docker compose --profile gpu up --build   # + vLLM on an NVIDIA GPU (put the LoR
 ## Tests
 
 ```bash
-cd backend && python -m pytest                    # 28 tests: confidence, checks, pipeline, API flows, roles, upload + eval
+cd backend && python -m pytest                    # 37 tests: confidence, checks, pipeline + fallback, API flows, roles, batches + cost
 cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm build
 ```
 
@@ -213,7 +225,7 @@ hf download murtadha-lap/iraqi-wallet-support-tickets data/train.jsonl data/val.
 
 The 48 per-agent source files the splits were built from are in the dataset's `raw/` folder.
 
-To evaluate any model, download the dataset (above), then upload `data/val.jsonl` or `data/test.jsonl` in **Admin → Batches → Upload**: the batch page shows category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement and the most confused category pairs.
+To evaluate a model, start a batch in **Admin → Batches → New batch** and pick the model: it runs over `data/test.jsonl` (downloaded automatically if missing) and the batch page shows category accuracy, macro F1, per-category F1, field exact match, invented references, escalation agreement and the most confused category pairs.
 
 ## Failure modes and how they are handled
 

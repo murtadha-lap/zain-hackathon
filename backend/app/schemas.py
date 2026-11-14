@@ -231,7 +231,12 @@ class ModelConfigOut(APIModel):
     effort: Literal["low", "medium", "high"] | None
     use_fallbacks: bool
     enabled: bool
-    is_default: bool
+    live_priority: int | None
+    price_in_per_mtok: float | None
+    price_out_per_mtok: float | None
+    is_free: bool                       # local model, no token cost
+    effective_price_in: float | None    # what cost estimates use (set price, else list price; 0 for local)
+    effective_price_out: float | None
     notes: str
     created_at: datetime
     updated_at: datetime
@@ -252,7 +257,8 @@ class ModelConfigCreate(BaseModel):
     effort: Literal["low", "medium", "high"] | None = None
     use_fallbacks: bool = False
     enabled: bool = True
-    is_default: bool = False
+    price_in_per_mtok: float | None = Field(default=None, ge=0, le=1000)
+    price_out_per_mtok: float | None = Field(default=None, ge=0, le=1000)
     notes: str = ""
 
 
@@ -271,8 +277,13 @@ class ModelConfigUpdate(BaseModel):
     effort: Literal["low", "medium", "high"] | None = None
     use_fallbacks: bool | None = None
     enabled: bool | None = None
-    is_default: bool | None = None
+    price_in_per_mtok: float | None = Field(default=None, ge=0, le=1000)
+    price_out_per_mtok: float | None = Field(default=None, ge=0, le=1000)
     notes: str | None = None
+
+
+class LiveOrderIn(BaseModel):
+    model_ids: list[int] = Field(max_length=10)  # first = tried first; models left out are not used live
 
 
 class ModelTestIn(BaseModel):
@@ -284,6 +295,7 @@ class ModelTestIn(BaseModel):
 class SettingsOut(APIModel):
     confidence_threshold: float
     prompt_version: str
+    system_prompt: str
     escalate_without_confidence: bool
     auto_triage: bool
     allow_cloud_for_live_tickets: bool
@@ -294,6 +306,19 @@ class SettingsOut(APIModel):
 class SettingsUpdate(BaseModel):
     confidence_threshold: float | None = Field(default=None, ge=0, le=1)
     prompt_version: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]{1,64}$")
+    system_prompt: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("system_prompt")
+    @classmethod
+    def _prompt_ok(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        v = v.strip()
+        if not v:
+            raise ValueError("The system prompt cannot be empty")
+        if "{created_at}" not in v:
+            raise ValueError("The system prompt must contain {created_at} (the ticket time)")
+        return v
     escalate_without_confidence: bool | None = None
     auto_triage: bool | None = None
     allow_cloud_for_live_tickets: bool | None = None
@@ -327,13 +352,18 @@ class CheckOut(APIModel):
     detail: str
 
 
+class FallbackAttempt(APIModel):
+    model_name: str
+    error: str
+
+
 class TriageOut(APIModel):
     id: int
     ticket_id: int
     model_config_id: int | None
     model_name: str
     model_id: str
-    provider: Provider
+    provider: str  # plain text: past triages may name a provider that no longer exists
     prompt_version: str
     threshold: float
     category: Category | None
@@ -352,6 +382,7 @@ class TriageOut(APIModel):
     tokens_out: int | None
     raw_output: str | None
     error: str | None
+    fallback_errors: list[FallbackAttempt]
     created_at: datetime
 
 
@@ -511,6 +542,8 @@ class EvalOut(APIModel):
     field_exact: float
     invented_refs: int
     escalation_agreement: float
+    routed_accuracy: float | None = None      # of the tickets sent straight to a team, share with the right category
+    escalation_recall: float | None = None    # of the tickets that should go to a person, share that did
     confusions: list[ConfusionOut]
     per_category: list[PerCategoryOut]
 
@@ -520,8 +553,10 @@ class BatchOut(APIModel):
     name: str
     model_config_id: int
     model_name: str
+    provider: str | None
+    is_free: bool
+    dataset: str
     status: BatchStatus
-    source: Literal["live", "upload"]
     total: int
     processed: int
     routed: int
@@ -531,6 +566,12 @@ class BatchOut(APIModel):
     per_team: dict[str, int]
     escalation_reasons: dict[str, int]
     eval: EvalOut | None
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_usd: float | None
+    est_cost_usd: float | None
+    latency_p50_ms: int | None
+    latency_p95_ms: int | None
     error: str | None
     created_by_name: str
     created_at: datetime
@@ -542,10 +583,47 @@ class BatchOut(APIModel):
 class BatchCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
-    name: str | None = None
-    model_config_id: int | None = None
-    ticket_ids: list[int] | None = None
-    statuses: list[TicketStatus] | None = None
+    name: str | None = Field(default=None, max_length=255)
+    model_config_id: int
+
+
+class BatchEstimateOut(APIModel):
+    items: int
+    is_free: bool
+    price_in_per_mtok: float | None
+    price_out_per_mtok: float | None
+    tokens_in_per_item: int
+    tokens_out_per_item: int
+    basis: Literal["history", "rough"]   # averages of this model's past calls, or a length-based guess
+    est_cost_usd: float | None           # None: cloud model with unknown price
+
+
+class BatchItemOut(APIModel):
+    id: int
+    external_id: str | None
+    text: str
+    status: Literal["pending", "done", "failed"]
+    gold_category: str | None
+    gold_escalate: bool | None
+    category: str | None
+    secondary_category: str | None
+    priority: str | None
+    fields: ExtractedFields | None
+    flags: list[str]
+    confidence: float | None
+    decision: Literal["routed", "escalated"] | None
+    escalation_reason: str | None
+    team_key: str | None
+    correct: bool | None
+    latency_ms: int | None
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_usd: float | None
+    error: str | None
+
+
+class TriageWaitingOut(APIModel):
+    queued: int
 
 
 class DailyPoint(APIModel):

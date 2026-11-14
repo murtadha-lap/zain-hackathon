@@ -4,6 +4,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from ..enums import PROVIDER_PRESETS
+
 
 @dataclass
 class TokenLogprob:
@@ -55,13 +57,14 @@ class ProviderConfig:
 
     @classmethod
     def from_row(cls, row: Any) -> "ProviderConfig":
+        preset_url, preset_env = PROVIDER_PRESETS.get(row.provider, (None, None))
         return cls(
             id=row.id,
             name=row.name,
             provider=row.provider,
             model_id=row.model_id,
-            base_url=row.base_url,
-            api_key_env=row.api_key_env,
+            base_url=row.base_url or preset_url,
+            api_key_env=row.api_key_env or preset_env,
             supports_logprobs=bool(row.supports_logprobs),
             temperature=row.temperature,
             max_tokens=row.max_tokens,

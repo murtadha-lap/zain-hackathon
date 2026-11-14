@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 
-from app.llm.mock import classify, extract_amount, extract_date, extract_ref
+from tests.mock_provider import classify, extract_amount, extract_date, extract_ref
 from app.logging_utils import mask_pii
 from app.schemas import TriageOutput
 from app.services.checks import run_checks

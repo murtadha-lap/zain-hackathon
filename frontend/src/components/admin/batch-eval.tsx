@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowRight, Award, FileSearch, GitCompareArrows, ShieldAlert, Target, Users } from "lucide-react"
+import { ArrowRight, Award, FileSearch, GitCompareArrows, Route, ShieldAlert, ShieldCheck, Target, Users } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -72,7 +72,7 @@ export function EvalSection({ ev }: { ev: BatchEval }) {
             Evaluation vs gold labels
           </h2>
           <p className="text-muted-foreground text-sm">
-            Computed on <span className="tabular-nums">{ev.n.toLocaleString()}</span> tickets that carry gold labels from the uploaded dataset.
+            Computed on <span className="tabular-nums">{ev.n.toLocaleString()}</span> test-split tickets with gold labels.
           </p>
         </div>
         {weak ? (
@@ -102,6 +102,27 @@ export function EvalSection({ ev }: { ev: BatchEval }) {
         />
         <StatCard icon={Users} label="Escalation agreement" tone="warning" value={percent(ev.escalation_agreement, 1)} info="Share of tickets where the pipeline's escalate/route decision matches the gold escalate label." />
       </div>
+
+      {ev.routed_accuracy !== undefined || ev.escalation_recall !== undefined ? (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <StatCard
+            icon={Route}
+            label="Auto-routed accuracy"
+            tone={ev.routed_accuracy !== null && ev.routed_accuracy !== undefined && ev.routed_accuracy < 0.95 ? "warning" : "success"}
+            value={percent(ev.routed_accuracy, 1)}
+            helper="Of the tickets sent straight to a team, how many had the right category. Mistakes here skip a person."
+            info="Precision of the automatic path: tickets that passed every check, compared with the gold category."
+          />
+          <StatCard
+            icon={ShieldCheck}
+            label="Escalation recall"
+            tone={ev.escalation_recall !== null && ev.escalation_recall !== undefined && ev.escalation_recall < 0.9 ? "warning" : "success"}
+            value={percent(ev.escalation_recall, 1)}
+            helper="Of the tickets that should reach an agent (gold escalate), how many did."
+            info="A low value means risky tickets went straight to a team without a human check."
+          />
+        </div>
+      ) : null}
 
       <div className="grid gap-4 lg:grid-cols-5">
         <Card className="gap-4 lg:col-span-3">

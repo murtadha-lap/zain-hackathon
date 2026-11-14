@@ -2,12 +2,13 @@
 
 import {
   Activity,
+  CircleDollarSign,
   FlaskConical,
   KeyRound,
+  ListOrdered,
   MoreHorizontal,
   Pencil,
   ShieldOff,
-  Star,
   Trash2,
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -32,10 +33,16 @@ import { cn } from "@/lib/utils"
 export interface ModelCardActions {
   onEdit: (m: ModelConfig) => void
   onTest: (m: ModelConfig) => void
-  onSetDefault: (m: ModelConfig) => void
   onDelete: (m: ModelConfig) => void
   onToggle: (m: ModelConfig, enabled: boolean) => void
-  settingDefaultId?: number | null
+}
+
+/** "$4 in / $20 out per 1M tokens", "Free (local)", or "Price not set". */
+export function priceLabel(m: Pick<ModelConfig, "is_free" | "effective_price_in" | "effective_price_out">) {
+  if (m.is_free) return "Free (local)"
+  if (m.effective_price_in === null || m.effective_price_out === null) return "Price not set"
+  const usd = (v: number) => `$${v < 1 ? v.toFixed(2) : v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`
+  return `${usd(m.effective_price_in)} in / ${usd(m.effective_price_out)} out per 1M tokens`
 }
 
 function Pill({ tone, icon: Icon, children, tip }: { tone: string; icon: React.ElementType; children: React.ReactNode; tip: string }) {
@@ -53,6 +60,7 @@ function Pill({ tone, icon: Icon, children, tip }: { tone: string; icon: React.E
 
 export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: ModelCardActions }) {
   const label = useLabel()
+  const live = m.enabled && m.live_priority !== null
   const switchId = `model-enabled-${m.id}`
   const params = [
     m.temperature !== null ? `temp ${m.temperature}` : null,
@@ -63,13 +71,13 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
   ].filter(Boolean)
 
   return (
-    <Card className={cn("gap-4 transition-colors", m.is_default && "border-primary/40 ring-primary/15 ring-1", !m.enabled && "bg-muted/30")}>
+    <Card className={cn("gap-4 transition-colors", live && "border-primary/40 ring-primary/15 ring-1", !m.enabled && "bg-muted/30")}>
       <CardHeader>
         <CardTitle className="flex min-w-0 items-center gap-2 text-base">
           <div
             className={cn(
               "flex size-8 shrink-0 items-center justify-center rounded-lg",
-              m.is_cloud ? "bg-info/10 text-info" : m.provider === "mock" ? "bg-muted text-muted-foreground" : "bg-primary/10 text-primary",
+              m.is_cloud ? "bg-info/10 text-info" : "bg-primary/10 text-primary",
             )}
           >
             <ProviderIcon provider={m.provider} />
@@ -77,14 +85,6 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
           <span className={cn("truncate", !m.enabled && "text-muted-foreground")} title={m.name}>
             {m.name}
           </span>
-          {m.is_default ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Star className="fill-warning text-warning size-4 shrink-0" aria-label="Default model" tabIndex={0} />
-              </TooltipTrigger>
-              <TooltipContent>Default model: used for auto-triage and new batches</TooltipContent>
-            </Tooltip>
-          ) : null}
         </CardTitle>
         <CardAction>
           <DropdownMenu>
@@ -105,26 +105,10 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
               <DropdownMenuItem onSelect={() => actions.onTest(m)}>
                 <FlaskConical className="size-4" /> Test
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={m.is_default || !m.enabled} onSelect={() => actions.onSetDefault(m)}>
-                <Star className="size-4" /> {m.is_default ? "Already default" : m.enabled ? "Set as default" : "Enable to set default"}
-              </DropdownMenuItem>
               <DropdownMenuSeparator />
-              {m.is_default ? (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <div>
-                      <DropdownMenuItem disabled variant="destructive">
-                        <Trash2 className="size-4" /> Delete
-                      </DropdownMenuItem>
-                    </div>
-                  </TooltipTrigger>
-                  <TooltipContent side="left">The default model can&apos;t be deleted. Set another default first.</TooltipContent>
-                </Tooltip>
-              ) : (
-                <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(m)}>
-                  <Trash2 className="size-4" /> Delete
-                </DropdownMenuItem>
-              )}
+              <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(m)}>
+                <Trash2 className="size-4" /> Delete
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </CardAction>
@@ -135,10 +119,14 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
           <Badge variant="secondary" className="font-normal">
             {label("providers", m.provider)}
           </Badge>
-          {m.is_default ? (
-            <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning-foreground dark:text-warning gap-1 font-normal">
-              <Star className="size-3" /> Default
-            </Badge>
+          {live ? (
+            <Pill
+              tone="border-primary/40 bg-primary/10 text-primary"
+              icon={ListOrdered}
+              tip={m.live_priority === 1 ? "Tried first for live tickets." : `Runs for live tickets when model ${(m.live_priority ?? 1) - 1} fails.`}
+            >
+              Live #{m.live_priority}
+            </Pill>
           ) : null}
           {m.supports_logprobs ? (
             <Pill tone="border-success/30 bg-success/10 text-success" icon={Activity} tip="Token logprobs give a real confidence score for the category.">
@@ -185,23 +173,15 @@ export function ModelCard({ model: m, actions }: { model: ModelConfig; actions: 
           ) : null}
         </dl>
         <p className="text-muted-foreground text-xs tabular-nums">{params.join(" · ")}</p>
+        <p className={cn("flex items-center gap-1.5 text-xs", m.is_free ? "text-success" : "text-muted-foreground")}>
+          <CircleDollarSign className="size-3.5" /> {priceLabel(m)}
+        </p>
         {m.notes ? <p className="text-muted-foreground line-clamp-2 text-xs italic">{m.notes}</p> : null}
       </CardContent>
 
       <CardFooter className="justify-between gap-2 border-t pt-4 [.border-t]:pt-4">
         <div className="flex items-center gap-2">
-          {m.is_default ? (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <Switch id={switchId} checked={m.enabled} disabled aria-label="Enabled" />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>The default model must stay enabled</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Switch id={switchId} checked={m.enabled} onCheckedChange={(v) => actions.onToggle(m, v)} />
-          )}
+          <Switch id={switchId} checked={m.enabled} onCheckedChange={(v) => actions.onToggle(m, v)} />
           <Label htmlFor={switchId} className="text-sm font-normal">
             {m.enabled ? "Enabled" : "Disabled"}
           </Label>

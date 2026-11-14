@@ -4,8 +4,8 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 
 ## How it works
 
-1. A customer sends a request to the Telegram bot (or an admin uploads a batch).
-2. A model proposes the category, priority, reference/amount/date and a draft reply.
+1. A customer sends a request to the Telegram bot.
+2. A model (model 1 of the admin's live order; model 2, then 3, only if it fails) proposes the category, priority, reference/amount/date and a draft reply.
 3. **Code checks it:** valid format, details really appear in the text, confidence above threshold, only one problem.
 4. Checks pass (AI is sure) → routed to the right team queue. Any fail (AI not sure) → a human agent decides.
 5. A person edits and approves the reply. Nothing is sent automatically. Telegram replies go back to the customer's chat.
@@ -30,7 +30,7 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 
 ## Stack
 
-Next.js 15 frontend · FastAPI backend · SQLite/PostgreSQL · models: offline mock (default), local vLLM Qwen + LoRA, or Claude API · Telegram Bot API.
+Next.js 15 frontend · FastAPI backend · SQLite/PostgreSQL · models: local vLLM Qwen + LoRA in a priority order with fallback, or Claude API; batches score one model on the test split with cost · Telegram Bot API.
 
 ## Run
 

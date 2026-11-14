@@ -13,18 +13,18 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 cp .env.example .env              # optional
 
-python -m app.seed --reset --demo # tables, teams, routing, models, users + 60 demo tickets (one mock batch)
+python -m app.seed --reset --demo # tables, teams, routing, models, users + 60 demo Telegram tickets (status new)
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-Tests: `python -m pytest` (run it from `backend/`). The tests use a temporary SQLite database and the mock provider, so they need no network.
+Tests: `python -m pytest` (run it from `backend/`). The tests use a temporary SQLite database, and `tests/mock_provider.py` (an offline keyword classifier) answers for the vLLM models, so they need no GPU or network.
 
 ### Seed
 
 `python -m app.seed` is idempotent.
 
 - `--reset` drops all tables and creates them again.
-- `--demo` imports 60 rows from `data/train.jsonl` (download it first from [Hugging Face](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets); skipped if missing), spread across the categories. They become live `telegram` tickets owned by six demo Telegram contacts. Only the text, channel and created_at are imported, not the gold labels. It then runs one mock batch over them and makes a few approvals and assignments, so every queue and dashboard has data.
+- `--demo` imports 60 rows from `data/train.jsonl` (download it first from [Hugging Face](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets); skipped if missing), spread across the categories. They become live `telegram` tickets owned by six demo Telegram contacts. Only the text and created_at are imported, not the gold labels. They stay `new` until a model runs: press **Triage N waiting** on the admin dashboard once vLLM is up.
 
 | role | email | password |
 |---|---|---|
@@ -49,7 +49,7 @@ At startup the server also creates the tables. It seeds the teams, routing, sett
 | `DATA_DIR` | `<repo>/data` | used by `--demo` |
 | `ANTHROPIC_API_KEY`, ... | | API keys. The DB stores only the env var *name* (`api_key_env`) |
 
-Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v1`), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
+Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v1`, a label recorded on each triage), `system_prompt` (the prompt text), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
 
 ## Auth
 
@@ -61,18 +61,20 @@ Runtime settings are stored in the `settings` table and edited with `PUT /api/se
 |---|---|---|---|
 | `vllm` (local) | `openai.AsyncOpenAI(base_url=...)` | `response_format` json_schema (strict) | from `logprobs` / `top_logprobs=5` |
 | `openai_compatible` (cloud) | same | same | when `supports_logprobs` |
+| `google`, `groq`, `openrouter` (cloud) | same, with a preset base URL and key variable (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) | same | when `supports_logprobs` |
 | `anthropic` (cloud) | `anthropic.AsyncAnthropic` | `output_config.format` json_schema, `effort` (no temperature) | none, so the ticket escalates with `no_confidence` by default |
-| `mock` | none (offline) | same JSON shape, fake token logprobs | yes (fake) |
 
-**Mock (dev only).** The mock provider is a deterministic keyword and regex classifier for Iraqi Arabic and Arabizi. It extracts TX/receipt references, amounts (`٥٠ الف`, `50 alf`, `ربع مليون`, number words) and relative dates, sets flags, writes a templated Iraqi-dialect draft, and emits fake logprobs. It is not a model. Its output goes through exactly the same parsing, confidence and check code as a real model.
+**Test provider.** `tests/mock_provider.py` is a deterministic keyword and regex classifier for Iraqi Arabic and Arabizi, used only by the test suite. It extracts TX/receipt references, amounts (`٥٠ الف`, `50 alf`, `ربع مليون`, number words) and relative dates, sets flags, writes a templated Iraqi-dialect draft, and emits fake logprobs. It is not a model. Its output goes through exactly the same parsing, confidence and check code as a real model.
 
-**Cloud guard.** A cloud model (anthropic or openai_compatible) only processes tickets that are `is_synthetic` (uploaded), unless `allow_cloud_for_live_tickets` is on. Re-triage returns 400; a batch skips the ticket and records the reason in `batch.error`.
+**Live order and fallback.** Live tickets (auto-triage, re-triage without a model, *Triage waiting*) run the enabled models with a `live_priority`, lowest first. The next model runs only when one fails (no valid output after retries: transport error, timeout, invalid JSON, refusal); a low-confidence answer is final. Earlier failures are stored on the triage as `fallback_errors`. With an explicit model id only that model runs.
+
+**Cloud guard.** A cloud model (anthropic or openai_compatible) only processes live tickets when `allow_cloud_for_live_tickets` is on: in the live order it is skipped, and re-triage with it returns 400. Batches use synthetic test-split rows, so cloud models are always allowed there.
 
 To serve the local Qwen models and register them in the admin UI, see [`../docs/vllm.md`](../docs/vllm.md).
 
 ## Pipeline (`app/services/pipeline.py`)
 
-1. Build the system prompt from `app/prompts/{prompt_version}.md`, filling `{created_at}` in Iraq time (+03:00). The user message is the ticket text, which is treated as data only.
+1. Build the system prompt from the `system_prompt` setting (edited in Admin → Settings), filling `{created_at}` in Iraq time (+03:00). The user message is the ticket text, which is treated as data only.
 2. Call the model with JSON-schema constrained output. `category` comes first, so its tokens are generated first.
 3. Parse and validate with Pydantic (`TriageOutput`). If the output is invalid, retry `max_retries` times; after that, escalate with `model_error`.
 4. Compute confidence as exp(sum of the logprobs of the tokens that overlap the category value). `category_probs` come from the top_logprobs at the first value token (`services/confidence.py`).
@@ -80,7 +82,7 @@ To serve the local Qwen models and register them in the admin UI, see [`../docs/
 6. Route the ticket to the team from the routing table, with priority = max(model priority, rule default). Or escalate it with the first failing reason, in this order: model_error, instruction_in_text, mixed_issue, ambiguous_category, grounding_failed, no_confidence, low_confidence.
 7. Store everything in `triages`. Server logs get one line per triage, with phone numbers masked (`logging_utils.py`).
 
-Batches run in-process with asyncio and `Semaphore(batch_concurrency)`, one DB session per ticket. Their counters update live. When uploaded tickets carry gold labels, the batch also computes an evaluation: accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions.
+Batches (`services/batches.py`) run one chosen model over the test split (`services/dataset.py`: `data/test.jsonl`, downloaded from Hugging Face when missing). Each row is a `batch_items` row, not a ticket, so queues are never touched. They run in-process with asyncio and `Semaphore(batch_concurrency)`, and their counters update live. Cost = API token usage × the model's price (`services/pricing.py`; local vLLM is free). The batch also stores tokens, latency p50/p95 and an evaluation: auto-routed accuracy, escalation recall, accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions.
 
 ## Layout
 
@@ -89,10 +91,9 @@ app/
   main.py config.py db.py models.py (tables) schemas.py (API + TriageOutput) deps.py security.py
   enums.py (enums + labels for /api/meta) logging_utils.py serializers.py seed.py
   routers/   auth meta users teams routing models settings stats tickets batches export health
-  services/  pipeline checks confidence routing batches evaluation upload export
-  llm/       base openai_compat anthropic_provider mock factory
-  prompts/   triage_v1.md
-tests/       confidence, checks/grounding, pipeline (mock + fake providers), API flows
+  services/  pipeline checks confidence routing batches dataset pricing evaluation upload export
+  llm/       base openai_compat anthropic_provider factory
+tests/       confidence, checks/grounding, pipeline + fallback, API flows, batches + cost; mock_provider.py
 ```
 
 Note for Windows: some machines block SQLAlchemy's unsigned compiled extension (Smart App Control / WDAC). `app/__init__.py` sets `DISABLE_SQLALCHEMY_CEXT_RUNTIME=1` on Windows, which makes SQLAlchemy use its pure-Python fallback.

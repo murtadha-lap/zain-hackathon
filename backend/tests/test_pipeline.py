@@ -4,10 +4,11 @@ import pytest
 from sqlmodel import select
 
 from app.db import new_session
-from app.llm.base import LLMResult
+from app.llm.base import LLMError, LLMResult
 from app.models import ModelConfig, Ticket, Triage
 from app.services import pipeline
-from app.services.pipeline import CloudNotAllowed, triage_ticket
+from app.services.pipeline import CloudNotAllowed, PipelineError, triage_ticket
+from app.services.routing import update_settings
 
 CLEAR = "السلام عليكم، حولت ربع مليون لأخوية البارحة وطلعتلي العملية ناجحة بس هو للحين ما وصلته. رقم العملية TX84213907"
 MIXED = "الحوالة TX61004477 ما وصلت للمستلم، وفوگاها من البارحة البطاقة انقفلت وما أگدر أفتح الحساب أصلاً. شنو أسوي؟"
@@ -70,7 +71,6 @@ async def test_retry_then_success_and_priority_floor(db, monkeypatch):
     fake = FakeProvider(["not json at all", VALID])
     monkeypatch.setattr(pipeline, "get_provider", lambda cfg: fake)
     with new_session() as s:  # fake gives no logprobs -> do not escalate for that in this test
-        from app.services.routing import update_settings
         update_settings(s, {"escalate_without_confidence": False})
     tid = _ticket(CLEAR)
     outcome = await triage_ticket(tid)
@@ -85,7 +85,7 @@ async def test_invalid_output_after_retries_is_model_error(db, monkeypatch):
     monkeypatch.setattr(pipeline, "get_provider", lambda cfg: fake)
     tid = _ticket(CLEAR)
     outcome = await triage_ticket(tid)
-    assert fake.calls == 2  # 1 + max_retries(1)
+    assert fake.calls == 4  # (1 + max_retries 1) per model, two models in the live order
     assert outcome.decision == "escalated" and outcome.escalation_reason == "model_error"
     with new_session() as s:
         tri = s.get(Triage, outcome.triage_id)
@@ -114,3 +114,61 @@ async def test_cloud_guard(db, monkeypatch):
     synthetic = _ticket(CLEAR, synthetic=True)
     outcome = await triage_ticket(synthetic, cid)
     assert outcome.escalation_reason == "no_confidence"  # anthropic: no logprobs
+
+
+class Down:
+    async def complete(self, system, user, schema):
+        raise LLMError("connection refused")
+
+
+async def test_live_order_falls_back_only_when_a_model_fails(db, monkeypatch):
+    calls: list[str] = []
+
+    def provider(cfg):
+        calls.append(cfg.name)
+        return Down() if "LoRA" in cfg.name else FakeProvider([VALID])
+
+    monkeypatch.setattr(pipeline, "get_provider", provider)
+    with new_session() as s:
+        update_settings(s, {"escalate_without_confidence": False})
+    outcome = await triage_ticket(_ticket(CLEAR))
+    assert outcome.decision == "routed" and calls == ["Qwen3.5-4B + LoRA (vLLM)", "Qwen3.5-4B base (vLLM)"]
+    with new_session() as s:
+        tri = s.get(Triage, outcome.triage_id)
+        assert tri.model_name == "Qwen3.5-4B base (vLLM)" and tri.error is None
+        assert tri.fallback_errors[0]["model_name"] == "Qwen3.5-4B + LoRA (vLLM)"
+        assert "connection refused" in tri.fallback_errors[0]["error"]
+
+
+async def test_low_confidence_is_not_a_failure(db, monkeypatch):
+    calls: list[str] = []
+
+    def provider(cfg):
+        calls.append(cfg.name)
+        return FakeProvider([VALID])  # no logprobs -> no confidence -> escalate, but the model answered
+
+    monkeypatch.setattr(pipeline, "get_provider", provider)
+    outcome = await triage_ticket(_ticket(CLEAR))
+    assert outcome.escalation_reason == "no_confidence" and calls == ["Qwen3.5-4B + LoRA (vLLM)"]
+
+
+async def test_every_model_fails_then_model_error(db, monkeypatch):
+    monkeypatch.setattr(pipeline, "get_provider", lambda cfg: Down())
+    outcome = await triage_ticket(_ticket(CLEAR))
+    assert outcome.decision == "escalated" and outcome.escalation_reason == "model_error"
+    with new_session() as s:
+        tri = s.get(Triage, outcome.triage_id)
+        assert tri.model_name == "Qwen3.5-4B base (vLLM)" and len(tri.fallback_errors) == 1
+
+
+async def test_empty_live_order(db):
+    with new_session() as s:
+        for m in s.exec(select(ModelConfig)).all():
+            m.live_priority = None
+            s.add(m)
+        s.commit()
+    tid = _ticket(CLEAR)
+    with pytest.raises(PipelineError, match="no model in the live order"):
+        await triage_ticket(tid)
+    with new_session() as s:
+        assert s.get(Ticket, tid).status == "new"

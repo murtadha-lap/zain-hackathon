@@ -1,6 +1,6 @@
 "use client"
 
-import { AlertTriangle, Cloud, FlaskConical, KeyRound, Server, Star } from "lucide-react"
+import { AlertTriangle, Cloud, KeyRound, Server } from "lucide-react"
 import Link from "next/link"
 import { useState } from "react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -12,16 +12,16 @@ import type { ModelConfig, Provider } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
 export function ProviderIcon({ provider, className }: { provider: Provider; className?: string }) {
-  const Icon = provider === "vllm" ? Server : provider === "mock" ? FlaskConical : Cloud
+  const Icon = provider === "vllm" ? Server : Cloud
   return <Icon className={cn("size-4", className)} aria-hidden />
 }
 
-/** Model choice that falls back to the default enabled model until the user picks one. */
+/** Model choice that starts on the first model of the live order until the user picks one. */
 export function useModelChoice() {
   const { data: models, isLoading } = useModels()
   const [picked, setPicked] = useState<number | null>(null)
   const enabled = (models ?? []).filter((m) => m.enabled)
-  const fallback = enabled.find((m) => m.is_default) ?? enabled[0]
+  const fallback = [...enabled].sort((a, b) => (a.live_priority ?? 99) - (b.live_priority ?? 99))[0]
   const value = picked ?? fallback?.id ?? null
   const selected = enabled.find((m) => m.id === value) ?? null
   return { models: enabled, isLoading, value, setValue: setPicked, selected }
@@ -57,7 +57,6 @@ export function ModelSelect({
           <SelectItem key={m.id} value={String(m.id)}>
             <ProviderIcon provider={m.provider} className={cn(m.is_cloud ? "text-info" : "text-muted-foreground")} />
             <span className="truncate">{m.name}</span>
-            {m.is_default ? <Star className="fill-warning text-warning size-3.5" aria-label="Default model" /> : null}
             <span className="text-muted-foreground truncate font-mono text-xs">{m.model_id}</span>
           </SelectItem>
         ))}
@@ -94,8 +93,8 @@ export function ModelWarning({ model, liveTickets }: { model: ModelConfig | null
       )
     } else {
       notes.push(
-        <span key="cloud-upload">
-          Uploaded tickets will be sent to <strong className="font-medium">{provider}</strong>. Only upload synthetic data.
+        <span key="cloud-batch">
+          The synthetic test-split tickets will be sent to <strong className="font-medium">{provider}</strong> and billed per token.
         </span>,
       )
     }

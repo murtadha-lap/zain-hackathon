@@ -19,6 +19,8 @@ export const qk = {
   ticket: (id: number | string) => ["ticket", String(id)] as const,
   batches: ["batches"] as const,
   batch: (id: number | string) => ["batch", String(id)] as const,
+  batchItems: (id: number | string, q?: object) => ["batch", String(id), "items", q ?? {}] as const,
+  batchEstimate: (modelId: number | null) => ["batch-estimate", modelId] as const,
   overview: ["stats", "overview"] as const,
   myStats: ["stats", "me"] as const,
 }

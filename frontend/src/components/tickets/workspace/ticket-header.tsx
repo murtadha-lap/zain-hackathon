@@ -124,7 +124,7 @@ export function TicketHeader({
               {ticket.assignee_id ? "Take over" : "Assign to me"}
             </Button>
           ) : null}
-          {ticket.assignee_id && (mine || me.role === "admin") ? (
+          {ticket.assignee_id && mine ? (
             <Button
               variant="ghost"
               size="xs"

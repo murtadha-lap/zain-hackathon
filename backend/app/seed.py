@@ -2,12 +2,11 @@
 
     python -m app.seed            # teams, routing, settings, models, users
     python -m app.seed --reset    # drop all tables first
-    python -m app.seed --demo     # + 60 demo tickets from data/train.jsonl and one mock batch over them
+    python -m app.seed --demo     # + 60 demo Telegram tickets from data/train.jsonl, waiting for AI triage
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
 import json
 import secrets
 import sys
@@ -18,24 +17,23 @@ from sqlmodel import Session, select
 
 from .config import get_config
 from .db import drop_db, init_db, new_session
-from .models import Batch, Decision, Message, ModelConfig, RoutingRule, Team, Ticket, User, utcnow
+from .models import ModelConfig, RoutingRule, Team, Ticket, User, utcnow
 from .security import hash_password
 from .services.routing import SEED_ROUTING, SEED_TEAMS, ensure_default_settings
 from .services.upload import _parse_dt
 
+# Live fallback order: LoRA first, base model second. Claude is off until an API key is set.
 SEED_MODELS = [
-    dict(name="Mock (dev only)", provider="mock", model_id="mock-keyword-v1", supports_logprobs=True, enabled=True,
-         is_default=True, max_tokens=1024, timeout_s=10,
-         notes="mock (dev only): offline keyword classifier with fake logprobs. Not a model; for development and demos."),
     dict(name="Qwen3.5-4B + LoRA (vLLM)", provider="vllm", model_id="zain-triage-lora", base_url="http://localhost:8001/v1",
-         supports_logprobs=True, enabled=False, temperature=0, max_tokens=1024, timeout_s=60,
+         supports_logprobs=True, enabled=True, live_priority=1, temperature=0, max_tokens=1024, timeout_s=60,
          notes="Fine-tuned LoRA adapter served by vLLM (see docs/vllm.md)."),
     dict(name="Qwen3.5-4B base (vLLM)", provider="vllm", model_id="Qwen/Qwen3.5-4B", base_url="http://localhost:8001/v1",
-         supports_logprobs=True, enabled=False, temperature=0, max_tokens=1024, timeout_s=60,
-         notes="Base model without the adapter, for comparison."),
+         supports_logprobs=True, enabled=True, live_priority=2, temperature=0, max_tokens=1024, timeout_s=60,
+         notes="Base model without the adapter: the live fallback when the LoRA fails."),
     dict(name="Claude Opus 5.5 (cloud)", provider="anthropic", model_id="claude-opus-5-5", api_key_env="ANTHROPIC_API_KEY",
          supports_logprobs=False, enabled=False, effort="low", use_fallbacks=True, max_tokens=2048, timeout_s=120,
-         notes="Cloud model: no logprobs (confidence null). Only runs on synthetic/uploaded tickets unless allowed in settings."),
+         price_in_per_mtok=4.0, price_out_per_mtok=20.0,
+         notes="Cloud model: no logprobs (confidence null). Live tickets only when allowed in settings."),
 ]
 
 SEED_USERS = [
@@ -70,17 +68,16 @@ def seed_base(session: Session, only_if_empty: bool = False) -> None:
     ensure_default_settings(session)
     has_models = session.exec(select(ModelConfig)).first() is not None
     if not (only_if_empty and has_models):
-        existing = {m.name for m in session.exec(select(ModelConfig)).all()}
-        has_default = session.exec(select(ModelConfig).where(ModelConfig.is_default == True)).first() is not None  # noqa: E712
+        existing = session.exec(select(ModelConfig)).all()
+        names = {m.name for m in existing}
+        taken = {m.live_priority for m in existing if m.live_priority is not None}
         for spec in SEED_MODELS:
-            if spec["name"] in existing:
+            if spec["name"] in names:
                 continue
             spec = dict(spec)
-            if has_default:
-                spec["is_default"] = False
+            if spec.get("live_priority") in taken:  # an admin already set the live order: don't reshuffle it
+                spec["live_priority"] = None
             session.add(ModelConfig(**spec))
-            if spec.get("is_default"):
-                has_default = True
         session.commit()
 
 
@@ -122,6 +119,7 @@ def _pick_demo_rows(path: Path, n: int = 60) -> list[dict]:
 
 
 def seed_demo(n: int = 60) -> int | None:
+    """Demo Telegram tickets, left as 'new' so the live model order triages them once a model is running."""
     path = Path(get_config().data_dir) / "train.jsonl"
     if not path.is_file():
         print(f"  demo: {path} not found, skipping")
@@ -141,64 +139,10 @@ def seed_demo(n: int = 60) -> int | None:
                                   status="new", is_synthetic=False, external_id=r.get("id"),
                                   created_at=created, updated_at=created))
         s.add_all(tickets)
-        s.flush()
-        ids = [t.id for t in tickets]
-        mock = s.exec(select(ModelConfig).where(ModelConfig.provider == "mock")).first()
-        admin = s.exec(select(User).where(User.email == "admin@zain.local")).first()
-        batch = Batch(name="Demo batch (mock)", model_config_id=mock.id, model_name=mock.name, status="queued",
-                      source="live", ticket_ids=ids, total=len(ids), created_by_id=admin.id if admin else None,
-                      created_by_name=admin.full_name if admin else "seed")
-        s.add(batch)
         s.commit()
-        batch_id = batch.id
-    from .services.batches import run_batch
-
-    asyncio.run(run_batch(batch_id))
-    _demo_human_actions()
-    with new_session() as s:
-        b = s.get(Batch, batch_id)
-        print(f"  demo: imported {b.total} tickets, batch #{b.id}: routed={b.routed} escalated={b.escalated} failed={b.failed}")
-    return batch_id
-
-
-def _demo_human_actions() -> None:
-    """A few approvals / assignments so dashboards are not empty."""
-    from datetime import timedelta
-
-    with new_session() as s:
-        users = {u.email: u for u in s.exec(select(User)).all()}
-        routed = s.exec(select(Ticket).where(Ticket.status == "routed").order_by(Ticket.id)).all()
-        done_teams: set[str] = set()
-        n = 0
-        for t in routed:
-            if t.team_key in done_teams or not t.draft_md:
-                continue
-            member = users.get(f"{t.team_key}@zain.local")
-            if member is None:
-                continue
-            done_teams.add(t.team_key)
-            edited = n % 3 == 2
-            body = t.draft_md + (" وإذا عندك أي سؤال ثاني راسلنا هنا." if edited else "")
-            when = (t.created_at or utcnow()) + timedelta(hours=2 + n)
-            s.add(Message(ticket_id=t.id, author_type="staff", author_id=member.id, author_name=member.full_name,
-                          body_md=body, created_at=when))
-            s.add(Decision(ticket_id=t.id, user_id=member.id, user_name=member.full_name, user_role=member.role,
-                           action="approve", before={"status": "routed"}, after={"status": "resolved"},
-                           draft_edited=edited, note="", created_at=when))
-            t.status, t.resolved_at, t.draft_md, t.updated_at = "resolved", when, body, when
-            s.add(t)
-            n += 1
-            if n >= 5:
-                break
-        agent = users.get("agent@zain.local")
-        esc = s.exec(select(Ticket).where(Ticket.status == "escalated").order_by(Ticket.id).limit(2)).all()
-        for t in esc:
-            if agent:
-                t.assignee_id = agent.id
-                s.add(Decision(ticket_id=t.id, user_id=agent.id, user_name=agent.full_name, user_role=agent.role,
-                               action="assign", before={"assignee_id": None}, after={"assignee_id": agent.id}))
-                s.add(t)
-        s.commit()
+    print(f"  demo: imported {len(tickets)} Telegram tickets, waiting for AI triage. Start a model (docs/vllm.md), "
+          "then press 'Triage waiting tickets' on the admin dashboard.")
+    return len(tickets)
 
 
 def print_users() -> None:
@@ -210,7 +154,7 @@ def print_users() -> None:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(description="Seed the Zain support pipeline database")
     ap.add_argument("--reset", action="store_true", help="drop and recreate all tables")
-    ap.add_argument("--demo", action="store_true", help="import 60 demo tickets and run one mock batch")
+    ap.add_argument("--demo", action="store_true", help="import 60 demo Telegram tickets (status new)")
     args = ap.parse_args(argv)
 
     from .logging_utils import setup_logging

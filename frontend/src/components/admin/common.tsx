@@ -4,11 +4,10 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
-  CloudUpload,
+  Database,
   Info,
   Loader2,
   RefreshCw,
-  Radio,
   XCircle,
 } from "lucide-react"
 import { useEffect, useState } from "react"
@@ -225,14 +224,12 @@ export function BatchStatusBadge({ status, className }: { status: BatchStatus; c
   )
 }
 
-export function SourceBadge({ source }: { source: Batch["source"] }) {
-  return source === "upload" ? (
+/** Where a batch's tickets came from: the test split (current), or an older live / upload batch. */
+export function DatasetBadge({ dataset }: { dataset: Batch["dataset"] }) {
+  const label = dataset === "test" ? "Test split" : dataset === "upload" ? "Upload (old)" : dataset === "live" ? "Live (old)" : dataset
+  return (
     <Badge variant="outline" className="border-info/30 bg-info/10 text-info gap-1 font-normal">
-      <CloudUpload className="size-3" /> Upload
-    </Badge>
-  ) : (
-    <Badge variant="outline" className="border-chart-2/30 bg-chart-2/10 text-chart-2 gap-1 font-normal">
-      <Radio className="size-3" /> Live
+      <Database className="size-3" /> {label}
     </Badge>
   )
 }

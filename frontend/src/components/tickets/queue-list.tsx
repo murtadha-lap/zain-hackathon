@@ -84,9 +84,6 @@ export function QueueList({
               }}
               className="group hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-ring/50 relative flex cursor-pointer flex-col gap-3 px-4 py-3.5 transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-inset md:flex-row md:items-center md:gap-5"
             >
-              {t.priority === "high" ? (
-                <span className="bg-destructive absolute inset-y-0 left-0 w-0.5" aria-hidden />
-              ) : null}
               <div className="flex shrink-0 items-center justify-between gap-2 md:w-28 md:flex-col md:items-start md:justify-center md:gap-1">
                 <span className="font-mono text-xs font-medium tracking-tight">{t.ref}</span>
                 <TimeAgo value={t.created_at} />

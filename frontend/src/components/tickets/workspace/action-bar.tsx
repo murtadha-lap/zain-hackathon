@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Route,
   Send,
-  Star,
+  ListOrdered,
   Undo2,
   XCircle,
 } from "lucide-react"
@@ -162,15 +162,19 @@ export function ActionBar({ ticket, me, draft, backHref }: Props) {
     staleTime: 60_000,
   })
   const retriage = useMutation({
-    mutationFn: (model: ModelConfig) =>
-      api.post<TicketDetail>(`/tickets/${ticket.id}/retriage`, { model_config_id: model.id }),
-    onMutate: (model) => ({ toastId: toast.loading(`Re-running triage with ${model.name}…`) }),
+    // null = the live order (model 1, then the next ones only if a model fails)
+    mutationFn: (model: ModelConfig | null) =>
+      api.post<TicketDetail>(`/tickets/${ticket.id}/retriage`, { model_config_id: model?.id ?? null }),
+    onMutate: (model) => ({ toastId: toast.loading(`Re-running triage with ${model?.name ?? "the live order"}…`) }),
     onSuccess: (data, model, ctx) => {
       draft.adopt(data.draft_md)
       invalidate(ticket.id, data)
       const outcome =
         data.status === "routed" ? `routed to ${data.team_name ?? "a team"}` : data.status === "escalated" ? "escalated" : data.status
-      toast.success(`Triage finished with ${model.name}`, { id: ctx?.toastId, description: `The ticket was ${outcome}.` })
+      toast.success(`Triage finished with ${data.triage?.model_name ?? model?.name ?? "the live order"}`, {
+        id: ctx?.toastId,
+        description: `The ticket was ${outcome}.`,
+      })
     },
     onError: (err, _model, ctx) =>
       toast.error("Re-triage failed", { id: ctx?.toastId, description: errorMessage(err) }),
@@ -275,7 +279,16 @@ export function ActionBar({ ticket, me, draft, backHref }: Props) {
                     ) : enabledModels.length === 0 ? (
                       <DropdownMenuItem disabled>No enabled models</DropdownMenuItem>
                     ) : (
-                      enabledModels.map((m) => {
+                      [
+                      <DropdownMenuItem key="live" onSelect={() => retriage.mutate(null)} className="items-start">
+                        <ListOrdered className="mt-0.5" />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-medium">Live order</div>
+                          <div className="text-muted-foreground text-xs">Model 1, the next only if one fails</div>
+                        </div>
+                      </DropdownMenuItem>,
+                      <DropdownMenuSeparator key="sep" />,
+                      ...enabledModels.map((m) => {
                         const missingKey = m.is_cloud && !m.has_api_key
                         return (
                           <DropdownMenuItem
@@ -288,7 +301,11 @@ export function ActionBar({ ticket, me, draft, backHref }: Props) {
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5">
                                 <span className="truncate font-medium">{m.name}</span>
-                                {m.is_default ? <Star className="text-warning fill-warning size-3" aria-label="Default" /> : null}
+                                {m.live_priority !== null ? (
+                                  <Badge variant="outline" className="h-4 px-1 text-[10px] font-normal">
+                                    Live #{m.live_priority}
+                                  </Badge>
+                                ) : null}
                               </div>
                               <div className="text-muted-foreground truncate text-xs">
                                 {label("providers", m.provider)}
@@ -302,7 +319,8 @@ export function ActionBar({ ticket, me, draft, backHref }: Props) {
                             ) : null}
                           </DropdownMenuItem>
                         )
-                      })
+                      }),
+                      ]
                     )}
                   </DropdownMenuSubContent>
                 </DropdownMenuSub>

@@ -53,6 +53,7 @@ def test_auth_and_meta(client, login):
     meta = login(*ADMIN).get("/api/meta").json()
     assert len(meta["categories"]) == 9 and meta["categories"][0]["label_ar"]
     assert {p["key"]: p["is_cloud"] for p in meta["providers"]}["anthropic"] is True
+    assert {p["key"] for p in meta["providers"] if p["is_cloud"]} >= {"google", "groq", "openrouter"}
     assert client.post("/api/auth/logout").json() == {"ok": True}
     assert client.get("/api/auth/me").status_code == 401
     # bearer token also accepted
@@ -74,7 +75,7 @@ def test_role_forbidden(client, login):
     assert r.status_code == 400
     team = login(*TRANSFERS)
     assert team.get("/api/models").status_code == 200
-    assert team.post("/api/models", json={"name": "x", "provider": "mock", "model_id": "m"}).status_code == 403
+    assert team.post("/api/models", json={"name": "x", "provider": "vllm", "model_id": "m", "base_url": "http://x/v1"}).status_code == 403
 
 
 def test_telegram_to_resolution_flow(client, login):
@@ -126,6 +127,13 @@ def test_escalated_ticket_agent_flow(client, login):
     assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": 1}).status_code == 403
     me_id = agent.get("/api/auth/me").json()["id"]
     assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": me_id}).json()["assignee_id"] == me_id
+    # Admins only watch: they cannot assign (themselves or others) or unassign.
+    admin = login(*ADMIN)
+    admin_id = admin.get("/api/auth/me").json()["id"]
+    assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": admin_id}).status_code == 403
+    assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": me_id}).status_code == 403
+    assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": None}).status_code == 403
+    assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": admin_id}).status_code == 403
     d = agent.patch(f"/api/tickets/{tid}/labels", json={"secondary_category": None, "note": "split later"}).json()
     assert d["secondary_category"] is None and d["decisions"][0]["action"] == "relabel"
     d = agent.post(f"/api/tickets/{tid}/route", json={"note": "transfer first"}).json()
@@ -143,23 +151,49 @@ def test_escalated_ticket_agent_flow(client, login):
 def test_admin_crud_and_model_test(client, login):
     admin = login(*ADMIN)
     models = admin.get("/api/models").json()
-    assert len(models) == 4
-    mock = next(m for m in models if m["provider"] == "mock")
-    assert mock["is_default"] and not mock["is_cloud"]
-    r = admin.post(f"/api/models/{mock['id']}/test", json={})
+    assert len(models) == 3 and not any(m["provider"] == "mock" for m in models)
+    lora, base, claude = models
+    assert (lora["live_priority"], base["live_priority"], claude["live_priority"]) == (1, 2, None)
+    assert lora["is_free"] and lora["effective_price_in"] == 0
+    assert claude["is_cloud"] and claude["effective_price_in"] == 4.0 and claude["effective_price_out"] == 20.0
+    r = admin.post(f"/api/models/{lora['id']}/test", json={})
     assert r.status_code == 200 and r.json()["ok"] and r.json()["triage"]["category"] == "failed_transfer"
-    assert admin.delete(f"/api/models/{mock['id']}").status_code == 409
+    assert admin.post("/api/models", json={"name": "m", "provider": "mock", "model_id": "m"}).status_code == 422
+
     new = admin.post("/api/models", json={"name": "Local", "provider": "vllm", "model_id": "x",
                                           "base_url": "http://localhost:9/v1", "supports_logprobs": True}).json()
-    assert new["is_cloud"] is False and new["has_api_key"] is False
+    assert new["is_cloud"] is False and new["has_api_key"] is False and new["live_priority"] is None
     assert admin.patch(f"/api/models/{new['id']}", json={"notes": "n"}).json()["notes"] == "n"
-    assert admin.post(f"/api/models/{new['id']}/default").json()["is_default"] is True
-    assert admin.post(f"/api/models/{mock['id']}/default").json()["is_default"] is True
+    # live order: new model first, then the LoRA; the base model leaves the order
+    order = admin.put("/api/models/live-order", json={"model_ids": [new["id"], lora["id"]]}).json()
+    prio = {m["id"]: m["live_priority"] for m in order}
+    assert prio[new["id"]] == 1 and prio[lora["id"]] == 2 and prio[base["id"]] is None
+    assert admin.put("/api/models/live-order", json={"model_ids": [claude["id"]]}).status_code == 400  # disabled
+    assert admin.put("/api/models/live-order", json={"model_ids": [lora["id"], lora["id"]]}).status_code == 400
+    # disabling or deleting a model takes it out of the order and closes the gap
+    assert admin.patch(f"/api/models/{new['id']}", json={"enabled": False}).json()["live_priority"] is None
+    assert next(m for m in admin.get("/api/models").json() if m["id"] == lora["id"])["live_priority"] == 1
     assert admin.delete(f"/api/models/{new['id']}").json() == {"ok": True}
+    # prices on a cloud model override the list price
+    c = admin.patch(f"/api/models/{claude['id']}", json={"price_in_per_mtok": 1.5, "price_out_per_mtok": 3}).json()
+    assert (c["effective_price_in"], c["effective_price_out"]) == (1.5, 3.0)
+
+    # google / groq / openrouter: cloud providers with a preset endpoint and key variable
+    for prov, host, env in (("google", "generativelanguage.googleapis.com", "GEMINI_API_KEY"),
+                            ("groq", "api.groq.com", "GROQ_API_KEY"), ("openrouter", "openrouter.ai", "OPENROUTER_API_KEY")):
+        m = admin.post("/api/models", json={"name": f"{prov} test", "provider": prov, "model_id": "some-model"}).json()
+        assert m["is_cloud"] and host in m["base_url"] and m["api_key_env"] == env and not m["is_free"]
+        assert admin.delete(f"/api/models/{m['id']}").json() == {"ok": True}
 
     s = admin.put("/api/settings", json={"confidence_threshold": 0.7}).json()
     assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v1"
-    assert admin.put("/api/settings", json={"prompt_version": "nope"}).status_code == 400
+    # the system prompt lives in settings (not a file); the version is just a label recorded on each triage
+    assert "{created_at}" in s["system_prompt"]
+    assert admin.put("/api/settings", json={"system_prompt": "  "}).status_code == 422
+    assert admin.put("/api/settings", json={"system_prompt": "no date placeholder"}).status_code == 422
+    new_prompt = s["system_prompt"] + " Be brief."
+    s = admin.put("/api/settings", json={"system_prompt": new_prompt, "prompt_version": "triage_v2"}).json()
+    assert s["system_prompt"] == new_prompt and s["prompt_version"] == "triage_v2"
 
     teams = admin.get("/api/teams").json()
     assert len(teams) == 7 and next(t for t in teams if t["key"] == "transfers")["member_count"] == 1
@@ -181,39 +215,87 @@ def test_admin_crud_and_model_test(client, login):
     me = admin.get("/api/auth/me").json()
     assert admin.delete(f"/api/users/{me['id']}").status_code == 400
     h = client.get("/api/health").json()
-    assert h["status"] == "ok" and h["db"] == "ok" and any(m["provider"] == "mock" and m["reachable"] is None for m in h["models"])
+    assert h["status"] == "ok" and h["db"] == "ok" and all(m["provider"] != "mock" for m in h["models"])
 
 
-def test_batch_upload_with_gold_and_exports(client, login):
-    val = REPO / "data" / "val.jsonl"
-    if not val.is_file():
+def _small_test_split(tmp_path, monkeypatch, n: int = 12) -> None:
+    """Point the batch dataset at the first n rows of the real test split (skip when it isn't downloaded)."""
+    from app.services import dataset
+
+    src = REPO / "data" / "test.jsonl"
+    if not src.is_file():
         pytest.skip("dataset not downloaded (see README: Dataset)")
+    small = tmp_path / "test.jsonl"
+    small.write_text("\n".join(src.read_text(encoding="utf-8").splitlines()[:n]), encoding="utf-8")
+    monkeypatch.setattr(dataset, "test_split_path", lambda: small)
+
+
+def test_batch_runs_test_split_without_touching_tickets(client, login, tmp_path, monkeypatch):
+    _small_test_split(tmp_path, monkeypatch)
     admin = login(*ADMIN)
-    lines = val.read_text(encoding="utf-8").splitlines()[:12]
-    r = admin.post("/api/batches/upload", files={"file": ("val.jsonl", ("\n".join(lines)).encode("utf-8"), "application/json")},
-                   data={"name": "val sample", "run": "true"})
+    lora = next(m for m in admin.get("/api/models").json() if m["live_priority"] == 1)
+    assert admin.post("/api/batches", json={}).status_code == 422  # a batch needs a model
+    est = admin.get("/api/batches/estimate", params={"model_config_id": lora["id"]}).json()
+    assert est["items"] == 12 and est["is_free"] and est["est_cost_usd"] == 0 and est["basis"] == "rough"
+
+    r = admin.post("/api/batches", json={"model_config_id": lora["id"]})
     assert r.status_code == 200, r.text
-    bid = r.json()["id"]
-    b = admin.get(f"/api/batches/{bid}").json()
-    assert b["status"] == "completed" and b["source"] == "upload" and b["total"] == 12 and b["processed"] == 12
-    assert b["routed"] + b["escalated"] == 12 and b["avg_confidence"] is not None
+    b = admin.get(f"/api/batches/{r.json()['id']}").json()
+    assert b["status"] == "completed" and b["dataset"] == "test" and b["total"] == 12 and b["processed"] == 12
+    assert b["routed"] + b["escalated"] + b["failed"] == 12 and b["avg_confidence"] is not None
+    assert b["is_free"] and b["cost_usd"] == 0 and b["tokens_in"] > 0 and b["latency_p50_ms"] is not None
     ev = b["eval"]
     assert ev["n"] == 12 and 0 <= ev["category_accuracy"] <= 1 and len(ev["per_category"]) == 9
-    assert ev["invented_refs"] == 0 and 0 <= ev["escalation_agreement"] <= 1
-    page = admin.get(f"/api/batches/{bid}/tickets", params={"page_size": 5}).json()
-    assert page["total"] == 12 and len(page["items"]) == 5 and page["items"][0]["is_synthetic"]
-    tid = page["items"][0]["id"]
-    assert admin.get(f"/api/tickets/{tid}").json()["gold"]["category"]
+    assert ev["invented_refs"] == 0 and 0 <= ev["escalation_agreement"] <= 1 and "routed_accuracy" in ev
+    items = admin.get(f"/api/batches/{b['id']}/items", params={"page_size": 5}).json()
+    assert items["total"] == 12 and len(items["items"]) == 5 and items["items"][0]["gold_category"]
+    wrong = admin.get(f"/api/batches/{b['id']}/items", params={"filter": "wrong"}).json()
+    assert all(i["correct"] is False for i in wrong["items"])
+    assert admin.get(f"/api/batches/{b['id']}/items", params={"filter": "nope"}).status_code == 400
+    # a batch never creates live tickets
+    assert admin.get("/api/tickets").json()["total"] == 0
+    # the second estimate uses this model's real token counts
+    assert admin.get("/api/batches/estimate", params={"model_config_id": lora["id"]}).json()["basis"] == "history"
 
-    # csv upload without running; then a live batch over them
-    csv_body = "text,channel\nالتطبيق يگلي الرمز غلط وهسه انقفل الحساب,app\nشگد العمولة على التحويل؟,telegram\n"
-    r = admin.post("/api/batches/upload", files={"file": ("t.csv", csv_body.encode("utf-8"), "text/csv")}, data={"run": "false"})
-    assert r.status_code == 200 and r.json()["status"] == "queued" and r.json()["total"] == 2
-    r = admin.post("/api/batches", json={"statuses": ["new"]})
-    assert r.status_code == 200
-    b2 = admin.get(f"/api/batches/{r.json()['id']}").json()
-    assert b2["status"] == "completed" and b2["processed"] == 2 and b2["eval"] is None
-    assert len(admin.get("/api/batches").json()) == 3
+
+def test_cloud_batch_cost_from_token_usage(client, login, tmp_path, monkeypatch):
+    from app.llm.base import LLMResult
+    from app.services import pipeline
+
+    _small_test_split(tmp_path, monkeypatch, n=4)
+
+    class Cloud:
+        async def complete(self, system, user, schema):
+            text = json.dumps({"category": "general_question", "secondary_category": None, "priority": "low",
+                               "fields": {"transaction_ref": None, "amount_iqd": None, "amount_text": None,
+                                          "date": None, "date_text": None},
+                               "flags": [], "draft_reply": "هلا"})
+            return LLMResult(text=text, token_logprobs=None, tokens_in=1000, tokens_out=200, latency_ms=5)
+
+    monkeypatch.setattr(pipeline, "get_provider", lambda cfg: Cloud())
+    admin = login(*ADMIN)
+    claude = next(m for m in admin.get("/api/models").json() if m["provider"] == "anthropic")
+    assert admin.post("/api/batches", json={"model_config_id": claude["id"]}).status_code == 400  # disabled
+    admin.patch(f"/api/models/{claude['id']}", json={"enabled": True})
+    est = admin.get("/api/batches/estimate", params={"model_config_id": claude["id"]}).json()
+    assert not est["is_free"] and est["est_cost_usd"] > 0
+    b = admin.post("/api/batches", json={"model_config_id": claude["id"]}).json()
+    b = admin.get(f"/api/batches/{b['id']}").json()
+    assert b["status"] == "completed" and b["est_cost_usd"] == est["est_cost_usd"]
+    assert b["tokens_in"] == 4000 and b["tokens_out"] == 800
+    assert b["cost_usd"] == pytest.approx(4 * (1000 * 4.0 + 200 * 20.0) / 1_000_000)
+
+
+def test_triage_waiting_and_exports(client, login):
+    with new_session() as s:
+        from app.models import Ticket
+        for _ in range(2):
+            s.add(Ticket(text=CLEAR, channel="telegram", status="new"))
+        s.commit()
+    admin = login(*ADMIN)
+    assert admin.post("/api/tickets/triage-waiting").json() == {"queued": 2}
+    assert admin.get("/api/tickets", params={"status": "new"}).json()["total"] == 0
+    assert login(*AGENT).post("/api/tickets/triage-waiting").status_code == 403
 
     # approve one routed ticket, then export corrections
     routed = admin.get("/api/tickets", params={"status": "routed", "page_size": 1}).json()["items"][0]
@@ -228,16 +310,18 @@ def test_batch_upload_with_gold_and_exports(client, login):
     assert r.status_code == 200 and "ref" in r.text.splitlines()[0]
 
 
-def test_cloud_guard_batch_and_retriage(client, login):
+def test_cloud_guard_on_live_tickets(client, login):
     admin = login(*ADMIN)
     claude = next(m for m in admin.get("/api/models").json() if m["provider"] == "anthropic")
     admin.patch(f"/api/models/{claude['id']}", json={"enabled": True})
     tid = telegram_ticket(CLEAR)
     r = admin.post(f"/api/tickets/{tid}/retriage", json={"model_config_id": claude["id"]})
     assert r.status_code == 400 and "live ticket" in r.json()["detail"]
-    r = admin.post("/api/batches", json={"model_config_id": claude["id"], "ticket_ids": [tid]})
-    b = admin.get(f"/api/batches/{r.json()['id']}").json()
-    assert b["failed"] == 1 and "cloud model not allowed" in b["error"]
+    # a cloud model first in the live order is skipped for live tickets unless allowed in settings
+    lora = next(m for m in admin.get("/api/models").json() if m["live_priority"] == 1)
+    admin.put("/api/models/live-order", json={"model_ids": [claude["id"], lora["id"]]})
+    d = admin.post(f"/api/tickets/{tid}/retriage", json={}).json()
+    assert d["triage"]["model_name"] == lora["name"] and d["triage"]["fallback_errors"] == []
 
 
 def test_pagination_and_filters(client, login):

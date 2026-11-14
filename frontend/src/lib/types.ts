@@ -30,7 +30,7 @@ export type EscalationReason =
   | "grounding_failed"
   | "model_error"
   | "manual"
-export type Provider = "vllm" | "openai_compatible" | "anthropic" | "mock"
+export type Provider = "vllm" | "openai_compatible" | "anthropic" | "google" | "groq" | "openrouter"
 export type CheckName = "schema" | "grounding" | "confidence" | "single_issue"
 export type DecisionAction =
   | "relabel"
@@ -108,7 +108,15 @@ export interface ModelConfig {
   effort: "low" | "medium" | "high" | null
   use_fallbacks: boolean
   enabled: boolean
-  is_default: boolean
+  /** Position in the live fallback order (1 = tried first); null = not used for live tickets. */
+  live_priority: number | null
+  /** USD per 1M tokens; null on a cloud model = the known list price. */
+  price_in_per_mtok: number | null
+  price_out_per_mtok: number | null
+  /** Local model: no token cost. */
+  is_free: boolean
+  effective_price_in: number | null
+  effective_price_out: number | null
   notes: string
   created_at: string
   updated_at: string
@@ -116,12 +124,21 @@ export interface ModelConfig {
 
 export type ModelConfigInput = Omit<
   ModelConfig,
-  "id" | "created_at" | "updated_at" | "has_api_key" | "is_cloud" | "is_default"
+  | "id"
+  | "created_at"
+  | "updated_at"
+  | "has_api_key"
+  | "is_cloud"
+  | "live_priority"
+  | "is_free"
+  | "effective_price_in"
+  | "effective_price_out"
 >
 
 export interface Settings {
   confidence_threshold: number
   prompt_version: string
+  system_prompt: string
   escalate_without_confidence: boolean
   auto_triage: boolean
   allow_cloud_for_live_tickets: boolean
@@ -180,6 +197,8 @@ export interface Triage {
   tokens_out: number | null
   raw_output: string | null
   error: string | null
+  /** Live fallback: models tried before this one that failed. */
+  fallback_errors: { model_name: string; error: string }[]
   created_at: string
 }
 
@@ -260,6 +279,10 @@ export interface BatchEval {
   field_exact: number
   invented_refs: number
   escalation_agreement: number
+  /** Of the tickets sent straight to a team, share with the right category. */
+  routed_accuracy?: number | null
+  /** Of the tickets that should reach a person, share that did. */
+  escalation_recall?: number | null
   confusions: { gold: Category; predicted: Category; count: number }[]
   per_category: { category: Category; precision: number; recall: number; f1: number; support: number }[]
 }
@@ -269,8 +292,10 @@ export interface Batch {
   name: string
   model_config_id: number
   model_name: string
+  provider: Provider | null
+  is_free: boolean
+  dataset: string
   status: BatchStatus
-  source: "live" | "upload"
   total: number
   processed: number
   routed: number
@@ -280,6 +305,12 @@ export interface Batch {
   per_team: Record<string, number>
   escalation_reasons: Record<string, number>
   eval: BatchEval | null
+  tokens_in: number | null
+  tokens_out: number | null
+  cost_usd: number | null
+  est_cost_usd: number | null
+  latency_p50_ms: number | null
+  latency_p95_ms: number | null
   error: string | null
   created_by_name: string
   created_at: string
@@ -287,6 +318,43 @@ export interface Batch {
   finished_at: string | null
   duration_s: number | null
 }
+
+export interface BatchEstimate {
+  items: number
+  is_free: boolean
+  price_in_per_mtok: number | null
+  price_out_per_mtok: number | null
+  tokens_in_per_item: number
+  tokens_out_per_item: number
+  basis: "history" | "rough"
+  est_cost_usd: number | null
+}
+
+export interface BatchItem {
+  id: number
+  external_id: string | null
+  text: string
+  status: "pending" | "done" | "failed"
+  gold_category: Category | null
+  gold_escalate: boolean | null
+  category: Category | null
+  secondary_category: Category | null
+  priority: Priority | null
+  fields: ExtractedFields | null
+  flags: Flag[]
+  confidence: number | null
+  decision: "routed" | "escalated" | null
+  escalation_reason: EscalationReason | null
+  team_key: string | null
+  correct: boolean | null
+  latency_ms: number | null
+  tokens_in: number | null
+  tokens_out: number | null
+  cost_usd: number | null
+  error: string | null
+}
+
+export type BatchItemFilter = "all" | "wrong" | "escalated" | "failed"
 
 export interface Overview {
   tickets_total: number
