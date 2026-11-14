@@ -1,0 +1,122 @@
+name: Release
+
+# Pushing a version tag publishes a release:
+#
+#   git tag v1.2.3 && git push origin v1.2.3
+#
+#   1. verify   the whole CI workflow runs on the tagged commit
+#   2. image    the Docker image is built and pushed to GitHub Packages (ghcr.io) as
+#               :1.2.3, :1.2 and :latest
+#   3. release  a GitHub release is created with the notes for that version from CHANGELOG.md,
+#               how to pull and run the image, the list of commits since the last release,
+#               and docker-compose.yml + .env.docker.example attached
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify
+    uses: ./.github/workflows/ci.yml
+
+  image:
+    name: Publish the image
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag must have notes in CHANGELOG.md
+        run: grep -q "^## \[${GITHUB_REF_NAME#v}\]" CHANGELOG.md || { echo "::error::Add a '## [${GITHUB_REF_NAME#v}]' section to CHANGELOG.md"; exit 1; }
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+            VCS_REF=${{ github.sha }}
+          # the layers the CI build of this commit just produced
+          cache-from: type=gha,scope=image
+          cache-to: type=gha,scope=image,mode=max
+
+  release:
+    name: Publish the release notes
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Write the notes
+        env:
+          VERSION: ${{ needs.image.outputs.version }}
+          DIGEST: ${{ needs.image.outputs.digest }}
+        run: |
+          # the section of CHANGELOG.md for this version: from its heading to the next version heading
+          awk -v v="$VERSION" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+
+          ## Docker image
+
+          \`\`\`
+          docker pull ${IMAGE}:${VERSION}
+          \`\`\`
+
+          Digest: \`${DIGEST}\`
+
+          Run it with PostgreSQL using the two files attached to this release:
+
+          \`\`\`
+          cp .env.docker.example .env.docker        # set POSTGRES_PASSWORD, and APP_IMAGE=${IMAGE}:${VERSION}
+          docker compose --env-file .env.docker up -d
+          docker compose --env-file .env.docker logs app   # the passwords of the 3 seeded users, printed once
+          \`\`\`
+
+          The package is private like this repository: sign in first with \`docker login ghcr.io\` (a token with \`read:packages\`).
+          EOF
+          cat notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME"
+          --title "$GITHUB_REF_NAME"
+          --notes-file notes.md
+          --generate-notes
+          --verify-tag
+          docker-compose.yml .env.docker.example

@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 .venv/
 .pytest_cache/
+.ruff_cache/
+.coverage
 
 # Node / Next.js
 node_modules/
@@ -11,8 +13,12 @@ out/
 
 # Local state and secrets
 *.db
+*.db-shm
+*.db-wal
 .env
 .env.local
+.env.docker
+.jwt_secret
 adapters/
 
 # OS / editors

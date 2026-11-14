@@ -1,0 +1,67 @@
+# Changelog
+
+Release notes, newest first. The release workflow copies the section of a version into its GitHub
+release, so write it for the people who deploy the app.
+
+## [1.0.0] - 2026-11-14
+
+First packaged release: the app ships as one Docker image, published to GitHub Packages.
+
+### Docker
+
+- **One image** (`ghcr.io/murtadha-lap/zain-support-pipeline`) with the Next.js UI and the FastAPI backend.
+  Only the UI port (3000) is published; it proxies `/api/*` to the backend inside the container.
+  The processes run as an unprivileged user.
+- **Multi-stage build** with separate dependency layers, so a rebuild after a code change reuses the
+  installed Node and Python packages.
+- **PostgreSQL 16** is the production database (`docker-compose.yml`). The database port is not published.
+- **One env file**, `.env.docker` (template: `.env.docker.example`), configures both containers.
+- **Seed for a new database**: the 7 departments, the 9 routing rules, the triage prompt, 3 users
+  (admin, agent, Transfers team member) and 200 example tickets waiting for triage.
+  No model, no Telegram bot token and no other setting is seeded.
+
+### Sign-in security
+
+- Sessions are now server-side: signing out, deactivating a user or changing a password ends the
+  session at once. Tokens last 12 hours without activity (renewed while working), 7 days at most.
+  **Everyone is signed out once by this upgrade.**
+- No built-in signing secret any more. A random one is created on first start; production refuses a
+  short or placeholder `JWT_SECRET`.
+- Five wrong passwords lock an account for 15 minutes; sign-in attempts per address are limited.
+- Production never uses the published demo passwords: the 3 seeded users get the passwords from
+  `.env.docker`, or random ones printed once in the log. The demo buttons on the login page appear
+  only in development.
+- Requests that change data are refused when they come from another site. The session cookie is
+  `Secure` by default in production.
+- Validation errors no longer repeat what was sent (a rejected login used to echo the password).
+
+### Fixed
+
+- A request body with broken Unicode crashed the API (500) instead of being refused (422).
+- NUL bytes and out-of-range numbers are refused with 422 on PostgreSQL instead of a server error.
+- The seed printed the database URL with its password.
+- Next.js 15.5.4 had known critical vulnerabilities, some of them in the middleware that guards the
+  app pages: upgraded to 15.5.29, and React to 19.1.10. `js-yaml`, `postcss` and `sharp` are pinned
+  to patched versions.
+- A model call slower than 30 seconds was cut by the UI's proxy; the limit is now 5 minutes.
+- After sign-in, a crafted `next` link could send the browser to another site.
+
+### Changed
+
+- `python -m app.seed --demo` imports 200 bundled example tickets (was 60 read from `data/train.jsonl`).
+- `JWT_EXPIRE_DAYS` is replaced by `JWT_EXPIRE_MINUTES` and `SESSION_MAX_DAYS`.
+- Python dependencies are pinned in `backend/requirements.lock`; test and lint tools moved to
+  `backend/requirements-dev.txt`.
+- `backend/Dockerfile` and `frontend/Dockerfile` are replaced by the single `Dockerfile` at the root.
+
+### CI
+
+- Every push runs lint and security rules, dependency audits, the test suite on SQLite and on
+  PostgreSQL, the frontend build, and a smoke test of the built image with PostgreSQL.
+- Pushing a `v*.*.*` tag publishes the image and a GitHub release with these notes.
+
+### Upgrading from a checkout
+
+- Local databases upgrade in place at startup (two new columns on `users`, one new table).
+- A `JWT_SECRET` in `backend/.env` that still holds an old example value is ignored in development
+  (a random secret is used instead) and refused in production.

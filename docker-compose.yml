@@ -1,58 +1,61 @@
-# Three layers: PostgreSQL ← FastAPI backend ← Next.js frontend.
-# vLLM (local model) is optional: `docker compose --profile gpu up` on a machine with an NVIDIA GPU.
-# See docs/vllm.md for serving the models outside Docker.
+# Production stack: one app container (Next.js UI + FastAPI backend) and PostgreSQL.
+#
+#   cp .env.docker.example .env.docker          # then edit it: at least POSTGRES_PASSWORD
+#   docker compose --env-file .env.docker up -d                 # released image from GitHub Packages
+#   docker compose --env-file .env.docker up -d --build         # or build the image from this checkout
+#   docker compose --env-file .env.docker logs app              # the seeded users' passwords are printed once
+#
+# Every setting lives in .env.docker (git-ignored). Always pass --env-file .env.docker: this file reads
+# the image name, the port and the database credentials from it.
+#
+# vLLM (a local model on an NVIDIA GPU) is optional: add `--profile gpu`. See docs/vllm.md.
+
+name: zain-support
 
 services:
   db:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: zsp
-      POSTGRES_PASSWORD: zsp
-      POSTGRES_DB: zsp
+      POSTGRES_USER: ${POSTGRES_USER:-zsp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.docker and pass --env-file .env.docker}
+      POSTGRES_DB: ${POSTGRES_DB:-zsp}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U zsp -d zsp"]
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
       interval: 5s
       timeout: 3s
       retries: 20
+    # no published port: only the app container talks to the database
 
-  backend:
-    build: ./backend
+  app:
+    image: ${APP_IMAGE:-ghcr.io/murtadha-lap/zain-support-pipeline:latest}
+    build:
+      context: .
+      args:
+        APP_VERSION: ${APP_VERSION:-dev}
+    restart: unless-stopped
+    env_file:
+      - .env.docker
     environment:
-      DATABASE_URL: postgresql+psycopg://zsp:zsp@db:5432/zsp
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
-      FRONTEND_ORIGIN: http://localhost:3000
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-    # Seed is idempotent: teams, routing, models, settings and demo users.
-    command: sh -c "python -m app.seed --demo && uvicorn app.main:app --host 0.0.0.0 --port 8000"
-    volumes:
-      - ./data:/app/data:ro   # demo seed reads data/train.jsonl
+      APP_ENV: production
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
     depends_on:
       db:
         condition: service_healthy
     ports:
-      - "8000:8000"
-
-  frontend:
-    build:
-      context: ./frontend
-      args:
-        BACKEND_URL: http://backend:8000
-    depends_on:
-      - backend
-    ports:
-      - "3000:3000"
+      - "${APP_PORT:-3000}:3000"
+    volumes:
+      - appdata:/data   # generated JWT secret, downloaded test split
 
   vllm:
     profiles: ["gpu"]
     image: vllm/vllm-openai:v0.11.0
     # Base model + the fine-tuned LoRA adapter, both served on one port.
-    # Each --lora-modules name becomes a model id you register in Admin → Models.
+    # Each --lora-modules name becomes a model id you register in Admin → Models,
+    # with base URL http://vllm:8001/v1 (the app container reaches it by service name).
     command: >
       --model Qwen/Qwen3.5-4B
       --enable-lora
@@ -78,4 +81,5 @@ services:
 
 volumes:
   pgdata:
+  appdata:
   hf-cache:

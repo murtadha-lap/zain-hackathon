@@ -1,0 +1,38 @@
+# Keep the build context small and secrets out of it. The Dockerfile copies only:
+#   frontend/ (source), backend/requirements.lock, backend/app/, docker/entrypoint.sh
+.git
+.github
+.cache
+.vscode
+.idea
+
+# secrets and local state
+**/.env
+**/.env.*
+!**/.env.example
+.env.docker
+backend/.jwt_secret
+**/*.db
+**/*.db-shm
+**/*.db-wal
+
+# dependencies and build output (rebuilt inside the image)
+**/node_modules
+**/.next
+**/.venv
+**/__pycache__
+**/.pytest_cache
+**/.ruff_cache
+**/.coverage
+frontend/tsconfig.tsbuildinfo
+
+# not needed at runtime
+data
+adapters
+docs
+schemas
+scripts
+backend/tests
+**/*.md
+docker-compose.yml
+Dockerfile

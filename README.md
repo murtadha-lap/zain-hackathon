@@ -17,7 +17,9 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 - [Models](#models)
 - [Telegram bot](#telegram-bot)
 - [Configuration](#configuration)
+- [Sign-in security](#sign-in-security)
 - [Run with Docker](#run-with-docker)
+- [CI and releases](#ci-and-releases)
 - [Tests](#tests)
 - [Project structure](#project-structure)
 - [Dataset](#dataset)
@@ -101,8 +103,8 @@ Prerequisites: Python 3.12, Node 22+, pnpm. Use **two terminals**, both starting
 cd backend
 python -m venv .venv
 .venv\Scripts\activate                 # Linux/macOS: source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m app.seed --reset --demo      # teams, routing, models, users + 60 demo Telegram tickets waiting for triage
+python -m pip install -r requirements-dev.txt -c requirements.lock
+python -m app.seed --reset --demo      # teams, routing, prompt, models, users + 200 example Telegram tickets waiting for triage
 python -m uvicorn app.main:app --port 8000
 ```
 
@@ -114,7 +116,7 @@ pnpm install
 pnpm dev                               # or: pnpm build; pnpm start
 ```
 
-Open <http://localhost:3000>. The login page has three demo cards (Admin, Agent, Team): one click signs you in. The seeded staff accounts:
+Open <http://localhost:3000>. In development the login page has three demo cards (Admin, Agent, Team): one click signs you in. (The Docker image never shows them and never uses these passwords, see [Run with Docker](#run-with-docker).) The seeded development accounts:
 
 | account | password | role |
 | --- | --- | --- |
@@ -186,30 +188,115 @@ Environment variables (backend, see [`backend/.env.example`](backend/.env.exampl
 
 | variable | default | notes |
 | --- | --- | --- |
+| `APP_ENV` | `development` | `production` in the Docker image: no demo logins, no sample models, strict secret rules |
 | `DATABASE_URL` | `sqlite:///./zsp.db` | or `postgresql+psycopg://user:pw@host/db` |
-| `JWT_SECRET` | dev value | **change in production** |
-| `COOKIE_SECURE` | false | true behind HTTPS |
-| `FRONTEND_ORIGIN` | <http://localhost:3000> | CORS origins, comma separated |
-| `DATA_DIR` | `<repo>/data` | used by `--demo` |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | — | used instead of `DATABASE_URL` when it is empty (the password needs no URL escaping) |
+| `JWT_SECRET` | random, kept in a file | empty: a random secret is created once (`backend/.jwt_secret`, or `JWT_SECRET_FILE`). In production a set value must be 32+ characters and not a placeholder |
+| `JWT_EXPIRE_MINUTES`, `SESSION_MAX_DAYS` | 720, 7 | a session ends after this idle time, and at the latest after the maximum |
+| `COOKIE_SECURE` | on in production | cookie only over HTTPS; set `false` only for a plain-HTTP test |
+| `LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCK_MINUTES` | 5, 15 | wrong passwords before an account is locked, and for how long |
+| `FRONTEND_ORIGIN` | <http://localhost:3000> | public address(es) of the app, comma separated: CORS and the cross-site request check |
+| `SEED_DEMO` | false | `true`: the default users and the 200 example tickets are added at startup, once |
+| `SEED_ADMIN_PASSWORD`, `SEED_AGENT_PASSWORD`, `SEED_TEAM_PASSWORD` | — | passwords of the 3 default users; empty in production = random, printed once |
+| `DATA_DIR` | `<repo>/data` | where the test split for batches is read from (downloaded when missing) |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `VLLM_API_KEY` | — | only the ones your models need |
 
 The frontend reads `BACKEND_URL` (default <http://localhost:8000>) and proxies `/api/*` there, so the auth cookie stays first-party.
 
 Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
 
+## Sign-in security
+
+The same rules apply in development and in production; production only adds stricter defaults.
+
+| what | how |
+| --- | --- |
+| Passwords | Stored only as salted **bcrypt** hashes (cost 12; an older, cheaper hash is upgraded at the next sign-in). Never returned by the API, never logged. 8 to 72 bytes. |
+| Session token | **JWT** (HS256) in an `httpOnly`, `SameSite=Lax` cookie (`Secure` in production). It carries the user id and a session id, never the role or anything secret. |
+| Server-side sessions | Each token points at a row in `auth_sessions`. Signing out, deactivating a user or changing a password ends the session at once, so a copied token stops working. |
+| Lifetime | 12 hours without activity, renewed while the user works, 7 days at most (`JWT_EXPIRE_MINUTES`, `SESSION_MAX_DAYS`). |
+| Signing secret | No built-in default. Development creates a random one in `backend/.jwt_secret`; the Docker image creates one in its data volume. Production refuses a short or placeholder `JWT_SECRET`. |
+| Brute force | 5 wrong passwords lock the account for 15 minutes; one address gets 30 sign-in attempts per 5 minutes. An unknown email answers exactly like a wrong password. |
+| Cross-site requests | Requests that change data are refused when their `Origin` is another site. API answers are `no-store`; pages cannot be framed. |
+| Roles | Read from the database on every request. Every endpoint has an access rule that the tests enforce (`backend/tests/test_security.py`). |
+| Production image | No demo accounts on the login page, no known passwords, no API docs, the backend port is not published, and the processes do not run as root. |
+
 ## Run with Docker
 
+One image holds the Next.js UI and the FastAPI backend; PostgreSQL runs next to it. All settings live in one env file.
+
 ```bash
-docker compose up --build                 # PostgreSQL + backend + frontend, seeded with demo data
-docker compose --profile gpu up --build   # + vLLM on an NVIDIA GPU (put the LoRA adapter in ./adapters/zain-triage-lora)
+cp .env.docker.example .env.docker                      # edit it: at least POSTGRES_PASSWORD
+docker compose --env-file .env.docker up -d             # the released image from GitHub Packages
+docker compose --env-file .env.docker up -d --build     # or build the image from this checkout
+docker compose --env-file .env.docker logs app          # the passwords of the seeded users, printed once
 ```
+
+Open <http://localhost:3000> and sign in with `admin@zain.local`, `agent@zain.local` or `transfers@zain.local`.
+
+The image is private like the repository: run `docker login ghcr.io` with a token that has `read:packages` before the first pull.
+
+**What a new database gets** (`SEED_DEMO=true`, the default in the example file):
+
+| seeded | not seeded: an admin adds it in the app |
+| --- | --- |
+| the 7 departments and the 9 routing rules | models (Admin → Models) |
+| the triage prompt (Admin → Settings) | the Telegram bot token |
+| 3 users: admin, agent, Transfers team member | every other setting keeps its default |
+| 200 example Telegram tickets, status *New* | |
+
+The three passwords come from `SEED_ADMIN_PASSWORD`, `SEED_AGENT_PASSWORD` and `SEED_TEAM_PASSWORD`. Left empty, each user gets a random password that the app prints once in its log; change them in Admin → Users. The example tickets wait for triage: add a model (for example Groq or Gemini with its API key in `.env.docker`), then press **Triage 200 waiting** on the admin dashboard.
+
+| in `.env.docker` | meaning |
+| --- | --- |
+| `APP_IMAGE`, `APP_PORT` | image tag to run (pin a version such as `:1.0.0`), and the port on this machine |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | database credentials, shared by both containers |
+| `JWT_SECRET` | empty = created once in the `appdata` volume |
+| `COOKIE_SECURE`, `FRONTEND_ORIGIN` | set `true` and your `https://` address once the app is behind HTTPS |
+| `SEED_DEMO`, `SEED_*_PASSWORD` | the seed described above |
+| `ANTHROPIC_API_KEY`, `GROQ_API_KEY`, … | keys for the cloud models you add |
+
+How the image is built ([`Dockerfile`](Dockerfile)): four stages, ordered so a rebuild reuses everything above the first changed layer. `web-deps` (node_modules) only rebuilds when `pnpm-lock.yaml` changes, `api-deps` (the Python virtualenv) only when `requirements.lock` changes, `web-build` when frontend code changes, and the final stage copies the three results onto a slim Python base with the Node binary. The UI listens on port 3000 and proxies `/api/*` to the backend on `127.0.0.1:8000` inside the container; [`docker/entrypoint.sh`](docker/entrypoint.sh) starts both and stops the container when either one exits.
+
+Data lives in two volumes: `pgdata` (PostgreSQL) and `appdata` (the JWT secret and the downloaded test split). `docker compose --env-file .env.docker down` keeps them; add `-v` to start from zero.
+
+vLLM on an NVIDIA GPU is optional: add `--profile gpu` (put the LoRA adapter in `./adapters/zain-triage-lora`) and register the models with base URL `http://vllm:8001/v1`.
+
+## CI and releases
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on every push and pull request:
+
+| job | what must pass |
+| --- | --- |
+| Backend · lint and audit | `ruff` with the bug and security (bandit) rule sets, every module compiles, `pip-audit` finds no known vulnerability in the locked dependencies |
+| Backend · tests | the whole suite twice, on SQLite and on PostgreSQL 16, with at least 85% coverage |
+| Frontend | ESLint with no warnings, TypeScript, production build, `pnpm audit` finds no high or critical advisory in what ships |
+| Docker | the image builds (layers cached between runs), starts with PostgreSQL from `.env.docker.example` exactly as documented, and [`scripts/smoke_test.py`](scripts/smoke_test.py) passes through the public port, also after a restart |
+
+[`.github/workflows/release.yml`](.github/workflows/release.yml) publishes a release when a version tag is pushed. Add a `## [1.2.3]` section to [`CHANGELOG.md`](CHANGELOG.md), then:
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+CI runs on the tag, the image goes to GitHub Packages as `ghcr.io/murtadha-lap/zain-support-pipeline:1.2.3`, `:1.2` and `:latest`, and a GitHub release is created with the changelog section, the pull and run commands, the commits since the last release, and `docker-compose.yml` + `.env.docker.example` attached.
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest                    # 38 tests: confidence, checks, pipeline + fallback, API flows, roles, batches in the queues, edit size, cost
+cd backend && python -m ruff check . && python -m pytest    # 72 tests
 cd frontend && pnpm exec tsc --noEmit && pnpm lint && pnpm build
+python scripts/smoke_test.py --base-url http://localhost:3000   # against a running app (dev or Docker)
 ```
+
+The backend suite covers confidence, checks, the pipeline and its fallback, API flows, roles, batches, edit size and cost, plus:
+
+- **`test_security.py`**: an access rule for every endpoint (a new endpoint fails the suite until it has one), forged and expired tokens, sign-out and password-change revocation, account lock, cross-site requests, production secret rules.
+- **`test_endpoints.py`**: calls every endpoint with real data and fails on any 5xx, or when an endpoint is never called.
+- **`test_hostile_input.py`**: NUL bytes, broken Unicode and out-of-range numbers must answer 4xx on both databases.
+- **`test_seed.py`**: what the production and the development seed create.
+
+Run the suite on PostgreSQL with `TEST_DATABASE_URL=postgresql+psycopg://user:pw@localhost/throwaway_db` (the tests drop and recreate every table).
 
 ## Project structure
 
@@ -219,7 +306,12 @@ frontend/           Next.js app: staff workspace, admin console, shared componen
 data/               dataset download target (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
 docs/               api-contract.md, vllm.md
-docker-compose.yml  PostgreSQL + backend + frontend (+ vLLM with --profile gpu)
+scripts/            smoke_test.py (checks a running deployment through its public URL)
+Dockerfile          one image: Next.js UI + FastAPI backend (multi-stage)
+docker/             entrypoint.sh (starts both processes)
+docker-compose.yml  the app image + PostgreSQL (+ vLLM with --profile gpu), configured by .env.docker
+.github/workflows/  ci.yml (lint, audit, tests, Docker smoke test), release.yml (image + release notes on a tag)
+CHANGELOG.md        release notes, one section per version
 ```
 
 ## Dataset
