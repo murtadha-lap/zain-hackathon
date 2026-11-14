@@ -1,0 +1,202 @@
+# Failure case: every ticket escalated as "mixed issue"
+
+One documented failure of this project, from the first symptom to the measured fix.
+
+**In short.** The first batch of the prompt-only model (Qwen3.5-4B, no fine-tuning) over the 200 test tickets
+sent **0 tickets to a team** and 197 to the agents, 193 of them with the reason *mixed issue*. The model was
+filling `secondary_category` on every ticket, and the pipeline treats a secondary category as a second
+problem. The cause was the system prompt: it named the key but never said what it means. A prompt rewritten
+from zero, developed on the training split only, brought the same model on the same 200 tickets to **151
+routed with 97% of them in the right category**, and raised category accuracy from 75.5% to 91.5%.
+
+No customer was affected and no ticket went to a wrong team: the failure made the system ask people for
+everything, which is the direction it is designed to fail in.
+
+## 1. What we saw
+
+Admin → Batches, batch `test1`: model *Qwen3.5-4B base (vLLM)*, the locked test split (200 tickets),
+prompt `triage_v1`, confidence threshold 0.80.
+
+| | result |
+| --- | --- |
+| Routed to teams | **0** (0.0%) |
+| Escalated to agents | 197 (98.5%): 193 *mixed issue*, 4 *instruction in text* |
+| Model errors (invalid output) | 3 |
+| Category accuracy | 75.5% |
+| Agreement with the gold escalation decision | 17.5% |
+
+The gold labels say 165 of these 200 tickets should be routed and 35 escalated. The dashboard card made the
+problem impossible to miss: *Routed to teams 0*.
+
+## 2. Finding the cause
+
+The batch page compares every ticket with its gold label, so the first question was whether the test data
+really contains that many mixed tickets. It does not:
+
+| | tickets with a secondary category |
+| --- | --- |
+| Gold labels | 15 of 200 |
+| Model answers | **197 of 197** valid answers |
+
+More detail from the stored answers:
+
+- In 30 answers the secondary category was the same as the main category, which cannot mean a second problem.
+- The model's secondary category matched the gold secondary category once.
+- The model never set the `mixed_issue` flag itself. The *single issue* check in
+  [`checks.py`](../backend/app/services/checks.py) added the reason, because a secondary category counts as
+  a second problem.
+
+So the check worked as designed. The input to the check was wrong.
+
+**Root cause: the prompt.** `triage_v1` was written as the short instruction a fine-tuned model is trained
+with. It lists the keys of the answer and says nothing about what they mean:
+
+> ... return ONLY a JSON object with keys: category, secondary_category, priority, fields{...}, flags,
+> draft_reply. Categories: failed_transfer, wrong_recipient, ...
+
+A fine-tuned model learns from 900 examples that `secondary_category` is null in 92% of tickets. A model
+that only reads the prompt cannot know it. The JSON schema makes the key required, the prompt gives no
+reason to leave it empty, so the model fills it with its second guess.
+
+**Why nothing caught it earlier.** The test suite replaces the model with a keyword classifier
+([`mock_provider.py`](../backend/tests/mock_provider.py)), so it tests the pipeline and not the prompt.
+The prompt-only baseline on the test split was still an open roadmap item; this batch was its first run.
+
+## 3. The fix, in two steps
+
+### Step 1: one sentence (`triage_v2`)
+
+To confirm the cause, one sentence was added to the end of the prompt:
+
+> secondary_category is null for almost every message: fill it only when the message contains a second,
+> separate problem that belongs to a different category than `category`.
+
+That alone removed the false secondary categories (139 → 2 on 150 training tickets) and half of the
+tickets were routed. It did not make the model better at anything else: category accuracy stayed at 75%,
+and low confidence became the main reason for escalation.
+
+### Step 2: a prompt designed from zero (`triage_v3`)
+
+The one-sentence patch showed that the base model follows what the prompt says. The prompt was therefore
+rewritten to say everything the labels assume: [`docs/prompts/triage_v3.txt`](prompts/triage_v3.txt).
+
+How it was built:
+
+1. **Rules from the training split.** The 900 training rows were counted to find the labelling rules, and
+   the prompt states them: what each category covers, when priority is raised, which six categories get
+   `missing_reference`, that an escalated ticket has an empty draft, how amounts and dates are written.
+2. **Tie-break rules from the model's own mistakes.** The category pairs the model confused on training
+   tickets became explicit rules: cash handed to an agent is an agent dispute whatever it was for, a top-up
+   from a bank card is not a card issue, a caller who claims to be an agent is fraud.
+3. **Measured after every change**, with [`scripts/eval_prompt.py`](../scripts/eval_prompt.py): it runs the
+   real pipeline step on dataset rows and writes nothing to the database.
+4. **The test split was not used.** Drafts were scored on training tickets, the final prompt once on the
+   validation split, and only then one batch ran on the test split.
+
+Each draft failed in its own way, and each failure shaped the next one (150 training tickets):
+
+| draft | size | category accuracy | routed (gold: 134) | what went wrong |
+| --- | --- | --- | --- | --- |
+| `triage_v1` | 186 tokens | 75.3% | 0 | secondary category on 139 tickets |
+| `triage_v2` | 217 tokens | 74.7% | 75 | 56 tickets below the confidence threshold |
+| A: definitions and rules | 1,741 tokens | 88.0% | 81 | 44 tickets failed the grounding check: the prompt listed date words as examples and the model wrote them into `date_text` when the message had no date |
+| B: + close-case rules, number words, 4 examples | 2,650 tokens | 94.0% | 109 | too long for the server's 4,096-token context on long messages; amounts written in Latin letters (`120 alf`) were translated to Arabic and failed grounding |
+| C: compact, with an Arabizi example | 1,832 tokens | 93.3% | 120 | priority wrong on 33 tickets, nearly all raised from medium to high |
+| `triage_v3`: + priority rules, a balance example | 1,968 tokens | 90.7% | 123 | see "What still fails" |
+
+Drafts C and `triage_v3` were too close to separate on 150 tickets, so both were scored on 400 training
+tickets: the same category accuracy (93.8%), and `triage_v3` gets the priority right on 377 tickets instead
+of 296.
+
+## 4. Results
+
+The same model, pipeline and threshold in every column. Only the system prompt changes.
+
+**Test split, 200 tickets (one batch per prompt).** The gold labels route 165 and escalate 35.
+
+| | `triage_v1` | `triage_v3` |
+| --- | --- | --- |
+| Routed to teams | 0 | **151** |
+| Escalated to agents | 197 | 49 |
+| Model errors | 3 | 0 |
+| Category accuracy | 75.5% | **91.5%** |
+| Macro F1 | 0.754 | 0.914 |
+| Category accuracy of the routed tickets | – | 97.4% |
+| Fields equal to gold (reference, amount, date) | 89.2% | 92.0% |
+| Agreement with the gold escalation decision | 17.5% | 84.0% |
+| Tickets that should escalate and did | 100% | 74.3% |
+| Average confidence | 0.74 | 0.92 |
+| Invented references | 0 | 0 |
+
+The 49 escalations with `triage_v3`: 23 low confidence, 13 mixed issue, 9 instruction in text,
+3 grounding failed, 1 ambiguous category.
+
+**Validation split, 100 tickets (held out while the prompt was written).** The gold labels route 88.
+
+| | `triage_v1` | `triage_v2` | `triage_v3` |
+| --- | --- | --- | --- |
+| Routed to teams | 0 | 43 | **78** |
+| Category accuracy | 72% | 78% | **93%** |
+| Category accuracy of the routed tickets | – | 93.0% | 96.2% |
+| Agreement with the gold escalation decision | 12% | 53% | 86% |
+| Tickets that should escalate and did | 100% | 91.7% | 83.3% |
+| Model errors | 3 | 0 | 0 |
+
+## 5. What still fails
+
+The fix is not complete, and the open points are measured too.
+
+- **Tickets that should go to a person but were routed: 9 of 35 on the test split.** `triage_v1` caught all
+  35 only because it escalated everything. The weakest flag is `ambiguous_category`: the model found none of
+  the 3 on validation. Those tickets go to the likelier team instead of an agent.
+- **Low confidence is now the main reason for escalation** (23 of 49). The threshold of 0.80 was not
+  recalibrated for this prompt.
+- **Arithmetic on number words** still goes wrong at times (`نص مليون` read as 1,000,000). The amount text is
+  copied correctly; the integer is wrong.
+- **The prompt costs more.** 1,968 tokens instead of 186: about 2,080 input tokens per ticket instead of
+  about 310, and a median of 20.8 seconds per ticket in a batch of 32 parallel calls.
+- **Context limit.** With `--max-model-len 4096` and 1,024 output tokens, a message of about 1,100 tokens
+  (roughly 3,000 Arabic characters) still fits. The longest training ticket has 972 characters; a Telegram
+  message can have 4,096. Serving with `--max-model-len 8192` removes the limit.
+- **The fine-tuned model was not retested.** The live prompt is one setting for all models, and the LoRA
+  adapter was not being served when this was done. The default in the code
+  ([`routing.py`](../backend/app/services/routing.py)) is still `triage_v1`; `triage_v3` is applied in
+  Admin → Settings.
+
+One disclosure on method: the test split is locked for prompt work. The failure was found on a test batch,
+and the one-sentence patch was tried once on 60 test tickets before the rule was applied strictly. The
+redesign and all of its drafts used training tickets only.
+
+## 6. What we took from it
+
+- **A safe failure is still a failure.** The pipeline did what it should when the model is wrong: nothing
+  was routed on a bad answer. But a triage system that escalates everything saves no work, and that has to
+  be visible. The *Routed to teams* card showed it at a glance.
+- **A prompt is part of the contract with the model.** The schema says which keys exist; only the prompt or
+  the training data says what they mean. A prompt written for a fine-tuned model is not a prompt for a base
+  model.
+- **A mock model tests the pipeline, not the prompt.** Every model and prompt pair needs a run on real
+  data before it is trusted. The scoring script now makes that a one-minute check.
+- **Fix the cause before tuning around it.** Lowering the threshold or dropping the single-issue check would
+  have raised the routed number and hidden the problem.
+- **Measure each change, and expect it to break something else.** Three of the four drafts fixed one
+  problem and created another (hallucinated dates, a prompt too long for the context, inflated priority).
+  Without a number after each change, those would have reached the test batch.
+
+## 7. Reproduce it
+
+```bash
+cd backend
+# score any prompt on the validation split (writes nothing; --model-id is the model's id in Admin -> Models)
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split val --model-id 2
+# the sample of 150 training tickets used for the drafts
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split train --limit 150 --model-id 2
+```
+
+For the test numbers, paste a prompt into Admin → Settings → system prompt and start a batch with the base
+model in Admin → Batches. To see the failure again, use the default prompt (`DEFAULT_SYSTEM_PROMPT` in
+`backend/app/services/routing.py`).
+
+The same night showed a second, smaller failure: the first batch stopped at 174 of 200 when the terminal
+running the server was closed. Batches now continue after a restart; see the
+[changelog](../CHANGELOG.md).

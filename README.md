@@ -23,7 +23,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 - [Tests](#tests)
 - [Project structure](#project-structure)
 - [Dataset](#dataset)
-- [Failure modes](#failure-modes-and-how-they-are-handled)
+- [Failure modes](#failure-modes-and-how-they-are-handled) · [a documented failure case](docs/failure-case-mixed-issue.md)
 - [Troubleshooting](#troubleshooting)
 - [Changelog](#changelog)
 - [Roadmap](#roadmap)
@@ -307,8 +307,9 @@ backend/            FastAPI app: routers, pipeline, checks, confidence, LLM prov
 frontend/           Next.js app: staff workspace, admin console, shared components
 data/               dataset download target (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
-docs/               api-contract.md, vllm.md
-scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows)
+docs/               api-contract.md, vllm.md, failure-case-mixed-issue.md, prompts/ (the redesigned system prompt)
+scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows),
+                    eval_prompt.py (scores a system prompt on the train or validation split)
 start.bat stop.bat  run the app in the background on Windows, without Docker
 Dockerfile          one image: Next.js UI + FastAPI backend (multi-stage)
 docker/             entrypoint.sh (starts both processes)
@@ -335,11 +336,14 @@ To evaluate a model, start a batch in **Admin → Batches → New batch** and pi
 
 ## Failure modes and how they are handled
 
+> **A failure we hit and how we treated it:** the first prompt-only batch routed 0 of 200 test tickets, because the model filled `secondary_category` on every ticket and each one was escalated as a mixed issue. The cause was the system prompt. A prompt redesigned on the training split brought the same model to 151 routed (97% in the right category) and category accuracy from 75.5% to 91.5%. Symptom, diagnosis, every draft with its numbers and what still fails: **[docs/failure-case-mixed-issue.md](docs/failure-case-mixed-issue.md)**.
+
 | failure | handling |
 | --- | --- |
 | Model invents a reference or amount | grounding check: values must appear in the text, otherwise blanked and escalated |
 | Model is confidently wrong | confidence from token logprobs, threshold calibrated on validation; below it → a person |
 | Two problems in one ticket | escalated, never split by guessing |
+| A prompt-only model fills `secondary_category` on every ticket | every ticket is escalated (nothing is misrouted); fixed in the system prompt, see the [failure case](docs/failure-case-mixed-issue.md) |
 | Ticket text tries to instruct the model | ticket is data only; output forced to the schema; flagged and escalated; the model can take no action |
 | Invalid JSON | schema-constrained decoding, one retry, then escalated (`model_error`) |
 | Model server down or failing | the next model of the live order runs; if every model fails, the ticket goes to the agents with `model_error` |
@@ -399,7 +403,7 @@ From the design brief, MVP on 8 November:
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
 - [x] Review screen, team queues, Telegram bot intake, admin console
 - [x] Live model order with fallback; batches in the real queues with cost and a human-edit metric to compare models
-- [ ] Prompt-only baseline numbers for Qwen3.5-4B on the test split
+- [x] Prompt-only baseline numbers for Qwen3.5-4B on the test split: 91.5% category accuracy, 151 of 200 routed with prompt `triage_v3` ([failure case](docs/failure-case-mixed-issue.md))
 - [ ] LoRA fine-tune; calibrate the threshold on validation
 - [ ] Final comparison: prompt-only vs fine-tuned vs cloud, with 95% bootstrap intervals
 - [ ] Stretch: weekly pattern report; GRPO/DAPO with code-computed rewards
