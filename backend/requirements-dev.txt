@@ -1,0 +1,8 @@
+# Development and CI: tests, lint, dependency audit.
+#   pip install -r requirements-dev.txt -c requirements.lock
+-r requirements.txt
+pytest>=8,<9
+pytest-asyncio>=0.24,<2
+pytest-cov>=5,<8
+ruff>=0.8,<1
+pip-audit>=2.7,<3

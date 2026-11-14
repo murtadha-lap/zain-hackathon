@@ -251,7 +251,7 @@ class TelegramPoller:
             self._task.cancel()
             try:
                 await self._task
-            except (asyncio.CancelledError, Exception):
+            except (asyncio.CancelledError, Exception):  # noqa: S110 (shutting down: nothing left to report)
                 pass
             self._task = None
         self.state = "stopped"

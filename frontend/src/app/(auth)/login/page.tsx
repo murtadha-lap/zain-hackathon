@@ -1,7 +1,7 @@
 "use client"
 
 import { zodResolver } from "@hookform/resolvers/zod"
-import { useMutation, useQueryClient } from "@tanstack/react-query"
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { ArrowRight, Eye, EyeOff, Headset, Loader2, Lock, Mail, ShieldCheck, Users } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useState } from "react"
@@ -22,11 +22,19 @@ const schema = z.object({
 })
 type Values = z.infer<typeof schema>
 
+// One-click accounts for local development. The backend only offers them (GET /auth/config) when it runs
+// in development with the built-in demo passwords; a production deployment never shows this block.
 const DEMO = [
   { label: "Admin", hint: "Dashboard & models", icon: ShieldCheck, email: "admin@zain.local", password: "Admin123!" },
   { label: "Agent", hint: "Review queue", icon: Headset, email: "agent@zain.local", password: "Agent123!" },
   { label: "Team", hint: "Transfers queue", icon: Users, email: "transfers@zain.local", password: "Team123!" },
 ]
+
+// Only paths inside this app: "//host" and "/\host" would leave the site after sign-in.
+function safeNext(next: string | null): string | null {
+  if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null
+  return next
+}
 
 function LoginForm() {
   const router = useRouter()
@@ -35,13 +43,19 @@ function LoginForm() {
   const [show, setShow] = useState(false)
   const [demoEmail, setDemoEmail] = useState<string | null>(null)
   const form = useForm<Values>({ resolver: zodResolver(schema), defaultValues: { email: "", password: "" } })
+  const authConfig = useQuery({
+    queryKey: ["auth-config"],
+    queryFn: () => api.get<{ demo_login: boolean }>("/auth/config"),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const showDemo = authConfig.data?.demo_login === true
 
   const login = useMutation({
     mutationFn: (values: Values) => api.post<User>("/auth/login", values),
     onSuccess: (user) => {
       qc.setQueryData(qk.me, user)
-      const next = params.get("next")
-      router.replace(next && next.startsWith("/") ? next : ROLE_HOME[user.role])
+      router.replace(safeNext(params.get("next")) ?? ROLE_HOME[user.role])
     },
     onSettled: () => setDemoEmail(null),
   })
@@ -125,6 +139,7 @@ function LoginForm() {
         </form>
       </Form>
 
+      {showDemo ? (
       <div className="space-y-3">
         <div className="text-muted-foreground flex items-center gap-3 text-xs">
           <span className="bg-border h-px flex-1" />
@@ -160,6 +175,7 @@ function LoginForm() {
           })}
         </div>
       </div>
+      ) : null}
     </div>
   )
 }

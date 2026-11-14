@@ -1,7 +1,9 @@
+import time
 from collections.abc import Iterator
 
 from sqlalchemy import event, inspect, text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
 from sqlmodel import Session, SQLModel, create_engine
 
 from .config import get_config
@@ -40,9 +42,27 @@ def configure_engine(url: str) -> Engine:
     return _engine
 
 
+def wait_for_db(timeout_s: float = 60) -> None:
+    """Block until the database accepts connections (PostgreSQL may still be starting next to the app)."""
+    engine = get_engine()
+    if engine.dialect.name == "sqlite":
+        return
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return
+        except OperationalError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(1)
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
+    wait_for_db()
     engine = get_engine()
     SQLModel.metadata.create_all(engine)
     _sync_columns(engine)

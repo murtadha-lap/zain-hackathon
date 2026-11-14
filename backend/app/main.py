@@ -1,12 +1,16 @@
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DataError
 from sqlmodel import select
 
 from .config import get_config
 from .db import init_db, new_session
 from .logging_utils import get_logger, setup_logging
+from .middleware import ApiGuardMiddleware
 from .models import Batch, Ticket, utcnow
 from .routers import auth, batches, export, health, meta, models, routing, settings, stats, teams, telegram, tickets, users
 from .services.telegram import poller as telegram_poller
@@ -28,31 +32,82 @@ def _startup() -> None:
         s.commit()
 
 
+def _seed_demo_if_asked() -> None:
+    """SEED_DEMO=true: the default staff users and the example tickets, added once."""
+    if not get_config().seed_demo:
+        return
+    from .seed import credentials_report, seed_all
+
+    created, imported = seed_all(demo=True)
+    if imported:
+        get_logger("main").info("seed: imported %d example tickets", imported)
+    report = credentials_report(created)
+    if report:
+        print(report, flush=True)  # not through the logger: these lines must reach the console once, unmasked
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     cfg = get_config()
     setup_logging(cfg.log_level)
+    log = get_logger("main")
     _startup()
-    get_logger("main").info("backend started (db=%s)" % cfg.database_url.split("@")[-1])
+    _seed_demo_if_asked()
+    if cfg.is_production and not cfg.cookie_secure:
+        log.warning("COOKIE_SECURE is off: the session cookie is sent over plain HTTP. Turn it on behind HTTPS.")
+    if cfg.is_production and cfg.uses_example_db_password:
+        log.warning("POSTGRES_PASSWORD is still the example value from .env.docker.example. Change it.")
+    log.info("backend started (env=%s, db=%s)", cfg.app_env, cfg.database_label)
     telegram_poller.start()  # idles unless a bot token is saved and the bot is on
     yield
     await telegram_poller.stop()
 
+
+_config = get_config()
 
 app = FastAPI(
     title="Zain support pipeline API",
     version="1.0.0",
     description="Support-ticket triage for an Iraqi mobile wallet. Contract: docs/api-contract.md.",
     lifespan=lifespan,
+    # the interactive docs describe every endpoint: development only
+    docs_url=None if _config.is_production else "/docs",
+    redoc_url=None if _config.is_production else "/redoc",
+    openapi_url=None if _config.is_production else "/openapi.json",
 )
 
+app.add_middleware(ApiGuardMiddleware, allowed_origins=_config.allowed_origins)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[o.strip() for o in get_config().frontend_origin.split(",") if o.strip()],
+    allow_origins=_config.allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+
+def _printable(value: object) -> object:
+    """Text that can always be encoded as JSON (a lone surrogate in the request cannot)."""
+    return value.encode("utf-8", "replace").decode("utf-8") if isinstance(value, str) else value
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 with where and why, but without echoing what was sent: a rejected login must not repeat the password."""
+    detail = [
+        {"type": e.get("type"), "loc": [_printable(part) for part in e.get("loc", ())], "msg": _printable(e.get("msg", ""))}
+        for e in exc.errors()
+    ]
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
+@app.exception_handler(DataError)
+@app.exception_handler(OverflowError)
+async def unstorable_value(_request: Request, _exc: Exception) -> JSONResponse:
+    """The database refused a value (a NUL byte in text, a number outside the column's range)."""
+    return JSONResponse({"detail": "The request contains a value that cannot be stored or searched"}, status_code=422)
+
 
 for module in (auth, meta, users, teams, routing, models, settings, telegram, stats, tickets, batches, export, health):
     app.include_router(module.router)

@@ -125,9 +125,20 @@ class OkResponse(APIModel):
 
 # --------------------------------------------------------------------------- auth / users
 
+def _password_fits_bcrypt(v: str | None) -> str | None:
+    # bcrypt reads only the first 72 bytes: refuse longer passwords instead of silently cutting them
+    if v is not None and len(v.encode("utf-8")) > 72:
+        raise ValueError("Password is too long (72 bytes at most)")
+    return v
+
+
 class LoginIn(BaseModel):
-    email: str
-    password: str
+    email: str = Field(min_length=1, max_length=255)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class AuthConfigOut(APIModel):
+    demo_login: bool
 
 
 class UserOut(APIModel):
@@ -148,6 +159,8 @@ class UserCreate(BaseModel):
     role: Role
     team_key: str | None = None
 
+    _password_ok = field_validator("password")(_password_fits_bcrypt)
+
 
 class UserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -155,6 +168,8 @@ class UserUpdate(BaseModel):
     team_key: str | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=8, max_length=128)
+
+    _password_ok = field_validator("password")(_password_fits_bcrypt)
 
 
 # --------------------------------------------------------------------------- meta

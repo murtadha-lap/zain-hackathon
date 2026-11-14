@@ -7,7 +7,7 @@ import pytest
 
 from app.db import new_session
 from app.models import ModelConfig, User
-from app.security import create_token, hash_password
+from app.security import hash_password, start_session
 from app.services import telegram as tg
 from app.services.batches import model_problem as real_model_problem  # captured before the conftest patch
 from app.services.pipeline import auto_triage_ticket
@@ -49,7 +49,9 @@ def test_auth_and_meta(client, login):
         contact_id = contact.id
     r = client.post("/api/auth/login", json={"email": "tg1@telegram.local", "password": "secret123"})
     assert r.status_code == 403 and "Telegram" in r.json()["detail"]
-    token = create_token(contact_id, "customer")
+    with new_session() as s:  # even a correctly signed session of a customer account is refused
+        token = start_session(s, s.get(User, contact_id))[0]
+        s.commit()
     assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
     meta = login(*ADMIN).get("/api/meta").json()
     assert len(meta["categories"]) == 9 and meta["categories"][0]["label_ar"]

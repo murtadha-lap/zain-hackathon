@@ -1,0 +1,30 @@
+# Lint rules for the backend. CI runs `ruff check .` and fails on any finding.
+target-version = "py312"
+line-length = 140
+extend-exclude = [".venv"]
+
+[lint]
+# Rules that find real problems. Pure style rules (line length, syntax modernising) are left out on purpose.
+select = [
+    "E", "W",   # pycodestyle errors
+    "F",        # pyflakes: unused names, undefined names, shadowed imports
+    "I",        # import order
+    "B",        # bugbear: likely bugs (mutable defaults, bare except, lost exceptions ...)
+    "S",        # bandit: security (hard-coded secrets, unsafe calls, SQL built from strings ...)
+    "T10",      # leftover debugger calls
+    "ASYNC",    # blocking calls inside async code
+    "RUF100",   # noqa comments that silence nothing
+]
+ignore = [
+    "E501",     # line length: the prompt and the Arabic test tickets are long lines by nature
+    "B008",     # FastAPI declares dependencies as call defaults: Depends(...)
+    "S101",     # assert is how pytest works; in app code it guards invariants only
+    "ASYNC109", # a `timeout` argument passed on to httpx is fine
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["S105", "S106", "S311"]   # fixed passwords and tokens are test data
+"app/seed.py" = ["S105", "S106"]       # development demo passwords, documented in the README
+
+[lint.isort]
+known-first-party = ["app", "tests"]

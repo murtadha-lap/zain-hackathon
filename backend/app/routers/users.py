@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import or_
 from sqlmodel import Session, select
 
@@ -7,7 +7,7 @@ from ..deps import require_admin
 from ..enums import STAFF_ROLES
 from ..models import Team, User
 from ..schemas import OkResponse, UserCreate, UserOut, UserUpdate
-from ..security import hash_password
+from ..security import hash_password, revoke_user_sessions
 from ..serializers import user_out
 from ..services.routing import team_names
 
@@ -62,7 +62,8 @@ def create_user(body: UserCreate, session: Session = Depends(get_session), _=Dep
 
 
 @router.patch("/{user_id}", response_model=UserOut)
-def update_user(user_id: int, body: UserUpdate, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+def update_user(user_id: int, body: UserUpdate, request: Request, session: Session = Depends(get_session),
+                admin: User = Depends(require_admin)):
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(404, "User not found")
@@ -81,6 +82,10 @@ def update_user(user_id: int, body: UserUpdate, session: Session = Depends(get_s
         user.is_active = data["is_active"]
     if data.get("password"):
         user.password_hash = hash_password(data["password"])
+        user.failed_logins, user.locked_until = 0, None  # a reset also lifts a sign-in lock
+    if data.get("password") or not user.is_active:
+        # other browsers signed in with the old password (or a deactivated account) are signed out now
+        revoke_user_sessions(session, user.id, keep=getattr(request.state, "auth_session_id", None))
     session.add(user)
     session.commit()
     session.refresh(user)
@@ -95,6 +100,7 @@ def deactivate_user(user_id: int, session: Session = Depends(get_session), admin
     if user.id == admin.id:
         raise HTTPException(400, "You cannot deactivate yourself")
     user.is_active = False
+    revoke_user_sessions(session, user.id)
     session.add(user)
     session.commit()
     return {"ok": True}

@@ -2,7 +2,7 @@
 
 This backend triages support tickets for an Iraqi mobile wallet. A model proposes the category, priority, extracted fields, flags and a draft reply. Code then checks the proposal (grounding, confidence against the threshold, single issue) and either routes the ticket to a team queue or escalates it to a human agent. A human approves every reply. Nothing is sent to a customer automatically.
 
-The HTTP contract is in [`../docs/api-contract.md`](../docs/api-contract.md). Interactive API docs are served at **http://localhost:8000/docs** (OpenAPI JSON at `/openapi.json`).
+The HTTP contract is in [`../docs/api-contract.md`](../docs/api-contract.md). In development, interactive API docs are served at **http://localhost:8000/docs** (OpenAPI JSON at `/openapi.json`); production (`APP_ENV=production`) does not publish them.
 
 ## Run (local, no Docker)
 
@@ -10,21 +10,35 @@ The HTTP contract is in [`../docs/api-contract.md`](../docs/api-contract.md). In
 cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate    Linux/macOS: source .venv/bin/activate
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt -c requirements.lock   # runtime + test and lint tools, at the locked versions
 cp .env.example .env              # optional
 
-python -m app.seed --reset --demo # tables, teams, routing, models, users + 60 demo Telegram tickets (status new)
+python -m app.seed --reset --demo # tables, teams, routing, prompt, models, users + 200 example Telegram tickets (status new)
 python -m uvicorn app.main:app --reload --port 8000
 ```
 
-Tests: `python -m pytest` (run it from `backend/`). The tests use a temporary SQLite database, and `tests/mock_provider.py` (an offline keyword classifier) answers for the vLLM models, so they need no GPU or network.
+Tests: `python -m pytest` (run it from `backend/`), lint: `python -m ruff check .`. The tests use a temporary SQLite database (or PostgreSQL when `TEST_DATABASE_URL` is set, as CI does), and `tests/mock_provider.py` (an offline keyword classifier) answers for the vLLM models, so they need no GPU or network.
+
+Dependencies: `requirements.txt` lists the runtime packages as ranges, `requirements.lock` pins the exact versions the Docker image and CI install. After changing `requirements.txt`, regenerate the lock with the command at the top of that file.
 
 ### Seed
 
 `python -m app.seed` is idempotent.
 
 - `--reset` drops all tables and creates them again.
-- `--demo` imports 60 rows from `data/train.jsonl` (download it first from [Hugging Face](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets); skipped if missing), spread across the categories. They become live `telegram` tickets owned by six demo Telegram contacts. Only the text and created_at are imported, not the gold labels. They stay `new` until a model runs: press **Triage N waiting** on the admin dashboard once vLLM is up.
+- `--demo` imports the 200 example tickets bundled in `app/seed_data/demo_tickets.jsonl` (rows from the train split of the [Hugging Face dataset](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets), spread across the 9 categories). They become live `telegram` tickets owned by six demo Telegram contacts. Only the text and created_at are imported, not the gold labels. They stay `new` until a model runs: press **Triage N waiting** on the admin dashboard once a model is up.
+
+What is seeded depends on `APP_ENV`:
+
+| | development (default) | production (the Docker image) |
+|---|---|---|
+| teams, routing rules, the triage prompt | yes | yes |
+| staff users | the 10 accounts below | 3: admin, agent, Transfers team member |
+| passwords | the ones below | `SEED_ADMIN_PASSWORD` / `SEED_AGENT_PASSWORD` / `SEED_TEAM_PASSWORD`, or random and printed once |
+| sample model rows | 3 | none |
+| Telegram bot token, other settings | none | none |
+
+Development accounts:
 
 | role | email | password |
 |---|---|---|
@@ -34,26 +48,42 @@ Tests: `python -m pytest` (run it from `backend/`). The tests use a temporary SQ
 
 Only staff roles can sign in. Customers are Telegram contacts (role `customer`) created by the bot; they have no password and cannot log in.
 
-At startup the server also creates the tables. It seeds the teams, routing, settings and models if they are missing, but not the users.
+At startup the server also creates the tables and seeds the teams, routing and prompt if they are missing (plus the sample models in development). With `SEED_DEMO=true` it also adds the staff users and the example tickets, once.
 
 ## Environment variables
 
 | var | default | |
 |---|---|---|
+| `APP_ENV` | `development` | `production` (set by the Docker image) or `test` (set by pytest) |
 | `DATABASE_URL` | `sqlite:///./zsp.db` | also works with `postgresql+psycopg://user:pw@host/db` |
-| `JWT_SECRET` | dev value | **change in production** |
-| `JWT_EXPIRE_DAYS` | 7 | |
-| `COOKIE_SECURE` | false | set to true behind HTTPS |
-| `FRONTEND_ORIGIN` | http://localhost:3000 | CORS origins (comma separated), sent with credentials |
+| `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | | when `DATABASE_URL` is empty and `POSTGRES_HOST` is set, the URL is built from these |
+| `JWT_SECRET` | | empty: a random secret is created once in `JWT_SECRET_FILE` (default `backend/.jwt_secret`, git-ignored). Production refuses a value shorter than 32 characters or a known placeholder |
+| `JWT_EXPIRE_MINUTES` | 720 | a session ends after this time without activity |
+| `SESSION_MAX_DAYS` | 7 | and at the latest this long after sign-in |
+| `COOKIE_SECURE` | on in production | the cookie is only sent over HTTPS |
+| `BCRYPT_ROUNDS` | 12 | cost of the password hash |
+| `LOGIN_MAX_ATTEMPTS`, `LOGIN_LOCK_MINUTES` | 5, 15 | wrong passwords in a row before an account is locked |
+| `LOGIN_IP_MAX_ATTEMPTS`, `LOGIN_IP_WINDOW_S` | 30, 300 | sign-in calls allowed from one address in the window |
+| `FRONTEND_ORIGIN` | http://localhost:3000 | public origins of the app (comma separated): CORS and the cross-site request check |
+| `SEED_DEMO` | false | add the staff users and the 200 example tickets at startup |
+| `SEED_MODELS` | on in development | add the 3 sample model rows |
 | `LOG_LEVEL` | INFO | |
-| `DATA_DIR` | `<repo>/data` | used by `--demo` |
+| `DATA_DIR` | `<repo>/data` | where `test.jsonl` for batches is read from (downloaded when missing) |
 | `ANTHROPIC_API_KEY`, ... | | API keys. The DB stores only the env var *name* (`api_key_env`) |
 
 Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v1`, a label recorded on each triage), `system_prompt` (the prompt text), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
 
 ## Auth
 
-`POST /api/auth/login` sets the httpOnly cookie `zsp_token`. It is an HS256 JWT valid for 7 days, with `SameSite=Lax` and `Path=/`. The API also accepts `Authorization: Bearer <jwt>`. Passwords are hashed with bcrypt.
+`POST /api/auth/login` sets the httpOnly cookie `zsp_token` (`SameSite=Lax`, `Path=/`, `Secure` in production). The API also accepts `Authorization: Bearer <jwt>`. The same code runs in development and production (`app/security.py`, `app/deps.py`, `app/routers/auth.py`):
+
+- **Passwords** are stored only as salted bcrypt hashes (`BCRYPT_ROUNDS`, default 12). A hash made with a lower cost is replaced at the next successful sign-in. Passwords are 8 to 72 bytes (bcrypt reads no more than 72, so longer ones are refused instead of cut).
+- **The token** is an HS256 JWT with `iss`, `sub` (user id), `sid` (session id), `typ`, `iat`, `nbf` and `exp`. It does not carry the role: the user and role are read from the database on every request.
+- **Sessions are server-side.** `sid` points at a row in `auth_sessions`; a token is accepted only while that row exists, is not revoked and has not expired. `POST /api/auth/logout` revokes the row, and so do deactivating the user and changing the password (other sessions of that user). A copied token is therefore dead after sign-out.
+- **Lifetime.** A session ends after `JWT_EXPIRE_MINUTES` without activity. While the user works, the cookie is renewed once it is past half its life, up to `SESSION_MAX_DAYS` after sign-in. Bearer tokens are not renewed.
+- **Brute force.** `LOGIN_MAX_ATTEMPTS` wrong passwords in a row lock the account for `LOGIN_LOCK_MINUTES` (429 with `Retry-After`); an admin lifts the lock by setting a new password. One address may call sign-in `LOGIN_IP_MAX_ATTEMPTS` times per `LOGIN_IP_WINDOW_S`. An unknown email takes as long and answers the same as a wrong password.
+- **Cross-site requests.** `app/middleware.py` refuses POST / PUT / PATCH / DELETE whose `Origin` is neither the host the request was sent to (`Host` / `X-Forwarded-Host`) nor listed in `FRONTEND_ORIGIN`. Every API answer carries `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and `X-Frame-Options: DENY`.
+- **Errors.** A 422 says which field is wrong and why, but never repeats the value that was sent (a rejected login does not echo the password).
 
 ## Providers (no LangChain: we use the official SDKs directly, so we keep access to logprobs and structured outputs)
 

@@ -4,8 +4,9 @@ This file is the single source of truth for the HTTP API. Backend (`backend/`, F
 
 * Base path: every route is under `/api`. The frontend calls relative `/api/...`; Next.js rewrites `/api/:path*` to `${BACKEND_URL}/api/:path*` (default `http://localhost:8000`), so the browser sees one origin.
 * JSON everywhere, `snake_case` keys, ISO-8601 datetimes with timezone (UTC, `Z`), dates `YYYY-MM-DD`.
-* Auth: `POST /api/auth/login` sets an **httpOnly cookie `zsp_token`** (JWT, `SameSite=Lax`, `Path=/`, 7 days). Every other call sends it automatically. The backend also accepts `Authorization: Bearer <jwt>` (for scripts/tests).
-* Errors: FastAPI default `{"detail": "message"}` (string) with 400/401/403/404/409; 422 validation errors keep FastAPI's list format. 401 = not logged in, 403 = wrong role.
+* Auth: `POST /api/auth/login` sets an **httpOnly cookie `zsp_token`** (JWT, `SameSite=Lax`, `Path=/`, `Secure` in production). Every other call sends it automatically. The backend also accepts `Authorization: Bearer <jwt>` (for scripts/tests). The session lasts 12 hours without activity (the cookie is renewed while the user works) and 7 days at most; signing out, a password change or deactivation ends it on the server at once.
+* Errors: FastAPI default `{"detail": "message"}` (string) with 400/401/403/404/409/429; 422 validation errors are a list of `{"type", "loc", "msg"}` (the rejected value is never echoed). 401 = not logged in or the session ended, 403 = wrong role, or a request that changes data sent from another site (`Origin` check), 429 = too many sign-in attempts (`Retry-After` header, seconds).
+* `GET /api/auth/config` (public) → `{"demo_login": bool}`: whether the login page may offer the one-click demo accounts (development only).
 * Pagination: `?page=1&page_size=25` (max 100) → `{"items": [...], "total": int, "page": int, "page_size": int}`.
 
 ## Enums

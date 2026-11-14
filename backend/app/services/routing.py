@@ -89,8 +89,13 @@ def update_settings(session: Session, patch: dict) -> dict:
     return get_settings(session)
 
 
-def ensure_default_settings(session: Session) -> None:
-    for key, value in DEFAULT_SETTINGS.items():
+# The only settings the seed stores. Everything else (threshold, retries, cloud switch, the Telegram bot token)
+# keeps its code default until an admin changes it in the app.
+PROMPT_SETTINGS = ("system_prompt", "prompt_version")
+
+
+def ensure_prompt_settings(session: Session) -> None:
+    for key in PROMPT_SETTINGS:
         if session.get(Setting, key) is None:
-            session.add(Setting(key=key, value=value))
+            session.add(Setting(key=key, value=DEFAULT_SETTINGS[key]))
     session.commit()

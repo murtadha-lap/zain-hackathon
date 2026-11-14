@@ -37,5 +37,5 @@ async def health():
     return {
         "status": "ok" if db_status == "ok" else "degraded",
         "db": db_status,
-        "models": [{"id": i, "name": n, "provider": p, "reachable": r} for (i, n, p, _), r in zip(models, probes)],
+        "models": [{"id": i, "name": n, "provider": p, "reachable": r} for (i, n, p, _), r in zip(models, probes, strict=True)],
     }

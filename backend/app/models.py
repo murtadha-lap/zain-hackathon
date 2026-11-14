@@ -26,6 +26,23 @@ class User(SQLModel, table=True):
     password_hash: str = Field(max_length=255)
     is_active: bool = Field(default=True)
     created_at: datetime = Field(default_factory=utcnow)
+    # Brute-force protection: wrong passwords in a row, and until when sign-in is refused.
+    failed_logins: int | None = Field(default=0)
+    locked_until: datetime | None = Field(default=None)
+
+
+class AuthSession(SQLModel, table=True):
+    """A signed-in browser. The JWT carries this row's id; the token works only while the row is valid."""
+
+    __tablename__ = "auth_sessions"
+
+    id: str = Field(primary_key=True, max_length=64)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    expires_at: datetime
+    revoked_at: datetime | None = Field(default=None)
+    user_agent: str = Field(default="", max_length=255)
+    ip: str = Field(default="", max_length=64)
 
 
 class Team(SQLModel, table=True):
