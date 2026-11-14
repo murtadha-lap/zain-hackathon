@@ -116,6 +116,8 @@ pnpm install
 pnpm dev                               # or: pnpm build; pnpm start
 ```
 
+**Windows: keep it running in the background.** A server started in a terminal stops when that terminal is closed. After the one-time setup above (venv, `pip install`, seed, `pnpm install`), double-click [`start.bat`](start.bat) instead of the two terminals: it starts both servers in hidden consoles, waits until they answer and opens the app. The window can then be closed. [`stop.bat`](stop.bat) stops them; their output is in `.runackend.log` and `.runrontend.log`. After a reboot, run `start.bat` again.
+
 Open <http://localhost:3000>. In development the login page has three demo cards (Admin, Agent, Team): one click signs you in. (The Docker image never shows them and never uses these passwords, see [Run with Docker](#run-with-docker).) The seeded development accounts:
 
 | account | password | role |
@@ -306,7 +308,8 @@ frontend/           Next.js app: staff workspace, admin console, shared componen
 data/               dataset download target (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
 docs/               api-contract.md, vllm.md
-scripts/            smoke_test.py (checks a running deployment through its public URL)
+scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows)
+start.bat stop.bat  run the app in the background on Windows, without Docker
 Dockerfile          one image: Next.js UI + FastAPI backend (multi-stage)
 docker/             entrypoint.sh (starts both processes)
 docker-compose.yml  the app image + PostgreSQL (+ vLLM with --profile gpu), configured by .env.docker
@@ -341,6 +344,7 @@ To evaluate a model, start a batch in **Admin → Batches → New batch** and pi
 | Invalid JSON | schema-constrained decoding, one retry, then escalated (`model_error`) |
 | Model server down or failing | the next model of the live order runs; if every model fails, the ticket goes to the agents with `model_error` |
 | Batch started while its model is down | refused before any ticket is created (vLLM not reachable, API key missing) |
+| Server stops while a batch is running | at the next start the batch continues with the tickets it has not answered yet; if its model cannot run any more, the batch is closed as failed with the reason |
 | Cloud model sees live customer text | blocked unless an admin enables it; cloud is for synthetic comparison |
 | Phone numbers in logs | masked by a logging filter |
 
@@ -352,7 +356,8 @@ To evaluate a model, start a batch in **Admin → Batches → New batch** and pi
 | `cd frontend` fails from the backend terminal | open a second terminal in the repo folder; the frontend is a sibling of `backend/` |
 | VS Code Source Control shows thousands of `.venv` files | the view is stale: press ↻ Refresh in Source Control; `.venv/` is ignored |
 | Arabic sent with `curl` from Git Bash on Windows arrives as `???` | a Windows command-line encoding issue, not the app; send JSON from a file (`curl -d @ticket.json`) or use the browser / Python |
-| Port 3000 or 8000 already in use | stop the old server (Ctrl+C in its terminal) or start on another port |
+| Port 3000 or 8000 already in use | stop the old server (Ctrl+C in its terminal, or `stop.bat`) or start on another port |
+| The site stops when the PowerShell window is closed | the servers were running inside that window; start them with `start.bat` (see [Quick start](#quick-start-no-docker)) |
 
 ## Changelog
 

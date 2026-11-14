@@ -1,16 +1,20 @@
 import asyncio
 import itertools
 import json
+import time
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import delete, select
 
 from app.config import get_config
 from app.db import new_session
 from app.llm import keys
 from app.llm.base import ProviderConfig
 from app.llm.keys import encrypt_api_key
-from app.models import ModelConfig, User
+from app.main import app
+from app.models import Batch, ModelConfig, Ticket, Triage, User
 from app.security import hash_password, start_session
 from app.services import telegram as tg
 from app.services.batches import model_problem as real_model_problem  # captured before the conftest patch
@@ -306,6 +310,60 @@ def test_batch_tickets_go_to_the_real_queues_and_filter_apart(client, login, tmp
     assert admin.get("/api/batches/names").json() == []
     assert admin.get("/api/stats/overview", params={"source": "batch"}).json()["tickets_total"] == 0
     assert admin.delete(f"/api/batches/{bid}").status_code == 404
+
+
+def _restart_and_wait(admin, bid: int) -> dict:
+    """Start the server again and wait until it has dealt with the batch it finds unfinished."""
+    with TestClient(app):
+        deadline = time.monotonic() + 30
+        while (b := admin.get(f"/api/batches/{bid}").json())["status"] in ("queued", "running"):
+            assert time.monotonic() < deadline, "the batch was not continued"
+            time.sleep(0.05)
+    return b
+
+
+def test_interrupted_batch_continues_after_a_restart(db, login, tmp_path, monkeypatch):
+    _small_test_split(tmp_path, monkeypatch)
+    admin = login(*ADMIN)
+    lora = next(m for m in admin.get("/api/models").json() if m["live_priority"] == 1)
+    with TestClient(app):
+        bid = admin.post("/api/batches", json={"model_config_id": lora["id"]}).json()["id"]
+    first = admin.get(f"/api/batches/{bid}").json()
+    assert first["status"] == "completed" and first["processed"] == 12
+
+    # the server is killed after 7 of the 12 tickets: 5 have no answer, 2 of them were with the model
+    with new_session() as s:
+        b = s.get(Batch, bid)
+        lost = b.ticket_ids[7:]
+        for i, t in enumerate(s.exec(select(Ticket).where(Ticket.id.in_(lost)).order_by(Ticket.id)).all()):
+            t.status, t.latest_triage_id = ("processing" if i < 2 else "new"), None
+            s.add(t)
+        s.flush()
+        s.exec(delete(Triage).where(Triage.ticket_id.in_(lost)))
+        b.status, b.processed, b.finished_at, b.eval = "running", 7, None, None
+        s.add(b)
+        s.commit()
+        kept = set(s.exec(select(Triage.id).where(Triage.batch_id == bid)).all())
+    assert len(kept) == 7
+
+    again = _restart_and_wait(admin, bid)
+    assert again["status"] == "completed" and again["processed"] == 12 and again["error"] is None
+    assert [again[k] for k in ("routed", "escalated", "failed")] == [first[k] for k in ("routed", "escalated", "failed")]
+    assert again["eval"]["n"] == 12 and again["started_at"] == first["started_at"]
+    with new_session() as s:  # only the 5 missing tickets went to the model again
+        triages = s.exec(select(Triage).where(Triage.batch_id == bid)).all()
+        assert len(triages) == 12 and len({tr.ticket_id for tr in triages}) == 12 and kept <= {tr.id for tr in triages}
+        assert not s.exec(select(Ticket).where(Ticket.batch_id == bid, Ticket.status.in_(("new", "processing")))).all()
+
+    # a batch whose model cannot run any more is closed, with the reason
+    with new_session() as s:
+        b, model = s.get(Batch, bid), s.get(ModelConfig, lora["id"])
+        b.status, model.enabled = "running", False
+        s.add(b)
+        s.add(model)
+        s.commit()
+    closed = _restart_and_wait(admin, bid)
+    assert closed["status"] == "failed" and "restarted" in closed["error"] and "disabled" in closed["error"]
 
 
 def test_batch_refuses_a_model_that_cannot_run(client, login):

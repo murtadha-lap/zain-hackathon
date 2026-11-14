@@ -24,7 +24,7 @@ from ..llm.keys import resolve_api_key
 from ..logging_utils import get_logger, mask_pii
 from ..models import Batch, ModelConfig, Ticket, Triage, utcnow
 from .evaluation import EvalItem, compute_eval
-from .pipeline import PipelineError, render_prompt, triage_ticket
+from .pipeline import PipelineError, render_prompt, resolve_model, triage_ticket
 from .pricing import cost_usd, is_local, prices_for_row
 from .routing import get_settings, route_for
 
@@ -77,19 +77,31 @@ def estimate(session: Session, model: ModelConfig, rows: list) -> dict:
     }
 
 
+def _bucket(session: Session, tr: Triage) -> str:
+    """How the batch counts a stored answer: routed, escalated, or failed (no usable answer)."""
+    if tr.decision == "routed" and route_for(session, tr.category)[0]:
+        return "routed"
+    return "failed" if (tr.escalation_reason or "model_error") == "model_error" else "escalated"
+
+
 async def run_batch(batch_id: int) -> None:
+    """Triage the batch's tickets. Tickets the batch already answered are skipped and counted from their
+    stored answers, so a batch that a server restart interrupted continues where it stopped."""
     with new_session() as s:
         batch = s.get(Batch, batch_id)
         if batch is None:
             return
         settings = get_settings(s)
+        done = batch_triages(s, batch_id)
+        counts = Counter(_bucket(s, tr) for tr in done.values())
         batch.status = "running"
-        batch.started_at = utcnow()
-        batch.processed = batch.routed = batch.escalated = batch.failed = 0
+        batch.started_at = batch.started_at or utcnow()
+        batch.processed = len(done)
+        batch.routed, batch.escalated, batch.failed = counts["routed"], counts["escalated"], counts["failed"]
         batch.error = None
         s.add(batch)
         s.commit()
-        ticket_ids = list(batch.ticket_ids or [])
+        ticket_ids = [t for t in (batch.ticket_ids or []) if t not in done]
         model_config_id = batch.model_config_id
     sem = asyncio.Semaphore(max(1, int(settings.get("batch_concurrency", 8))))
     errors: Counter = Counter()
@@ -129,6 +141,40 @@ async def run_batch(batch_id: int) -> None:
             b.finished_at = utcnow()
             s.add(b)
             s.commit()
+
+
+async def resume_interrupted(batch_ids: list[int]) -> None:
+    """After a restart: continue the batches the stopped server left unfinished, one after another.
+    A batch whose model cannot run any more is closed as failed instead."""
+    for batch_id in batch_ids:
+        try:
+            await _resume(batch_id)
+        except Exception:  # one batch that cannot continue must not stop the next one
+            log.exception(f"batch {batch_id}: could not continue after the restart")
+
+
+async def _resume(batch_id: int) -> None:
+    with new_session() as s:
+        batch = s.get(Batch, batch_id)
+        if batch is None:
+            return
+        try:
+            model, problem = resolve_model(s, batch.model_config_id, require_enabled=True), None
+        except PipelineError as e:
+            model, problem = None, str(e)
+    if model is not None:
+        problem = await asyncio.to_thread(model_problem, model)  # a blocking reachability check
+    if problem:
+        with new_session() as s:
+            b = s.get(Batch, batch_id)
+            b.status, b.finished_at = "failed", utcnow()
+            b.error = f"The server restarted while the batch was running and could not continue it: {problem}"
+            s.add(b)
+            s.commit()
+        log.warning(f"batch {batch_id} not continued after the restart: {problem}")
+        return
+    log.info(f"batch {batch_id}: continuing after the restart")
+    await run_batch(batch_id)
 
 
 def _percentile(values: list[int], q: int) -> int | None:

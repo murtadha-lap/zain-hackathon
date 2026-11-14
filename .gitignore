@@ -12,6 +12,7 @@ node_modules/
 out/
 
 # Local state and secrets
+.run/
 *.db
 *.db-shm
 *.db-wal

@@ -1,4 +1,5 @@
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -11,12 +12,14 @@ from .config import get_config
 from .db import init_db, new_session
 from .logging_utils import get_logger, setup_logging
 from .middleware import ApiGuardMiddleware
-from .models import Batch, Ticket, utcnow
+from .models import Batch, Ticket
 from .routers import auth, batches, export, health, meta, models, routing, settings, stats, teams, telegram, tickets, users
+from .services import batches as batch_service
 from .services.telegram import poller as telegram_poller
 
 
-def _startup() -> None:
+def _startup() -> list[int]:
+    """Prepare the database. Returns the batches that the previous process left unfinished."""
     from .seed import seed_base
 
     init_db()
@@ -26,10 +29,8 @@ def _startup() -> None:
         for t in s.exec(select(Ticket).where(Ticket.status == "processing")).all():
             t.status = "new"
             s.add(t)
-        for b in s.exec(select(Batch).where(Batch.status.in_(("queued", "running")))).all():
-            b.status, b.error, b.finished_at = "failed", "Server restarted while the batch was running", utcnow()
-            s.add(b)
         s.commit()
+        return list(s.exec(select(Batch.id).where(Batch.status.in_(("queued", "running"))).order_by(Batch.id)).all())
 
 
 def _seed_demo_if_asked() -> None:
@@ -51,7 +52,7 @@ async def lifespan(app: FastAPI):
     cfg = get_config()
     setup_logging(cfg.log_level)
     log = get_logger("main")
-    _startup()
+    interrupted = _startup()
     _seed_demo_if_asked()
     if cfg.is_production and not cfg.cookie_secure:
         log.warning("COOKIE_SECURE is off: the session cookie is sent over plain HTTP. Turn it on behind HTTPS.")
@@ -59,7 +60,12 @@ async def lifespan(app: FastAPI):
         log.warning("POSTGRES_PASSWORD is still the example value from .env.docker.example. Change it.")
     log.info("backend started (env=%s, db=%s)", cfg.app_env, cfg.database_label)
     telegram_poller.start()  # idles unless a bot token is saved and the bot is on
+    # a batch that was running when the server stopped continues with the tickets it has not answered yet
+    resume = asyncio.create_task(batch_service.resume_interrupted(interrupted), name="resume-batches")
     yield
+    resume.cancel()  # stopped again mid-batch: it stays 'running' and continues at the next start
+    with suppress(asyncio.CancelledError):
+        await resume
     await telegram_poller.stop()
 
 

@@ -5,6 +5,18 @@ release, so write it for the people who deploy the app.
 
 ## [Unreleased]
 
+### Batches
+
+- **A batch survives a restart.** When the server stops while a batch is running, the batch continues
+  at the next start with the tickets it has not answered yet, instead of ending as *failed*. If its
+  model cannot run any more (disabled, not reachable, key missing), the batch is closed as failed
+  with that reason.
+
+### Running without Docker
+
+- **`start.bat` and `stop.bat` (Windows)** run the backend and the frontend in the background, so the
+  app keeps running after the terminal window is closed. Logs go to `.run\`.
+
 ### Models
 
 - **API keys are typed in the app.** Paste a model's key into the form in **Admin → Models** instead of
