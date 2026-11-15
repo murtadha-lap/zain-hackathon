@@ -30,6 +30,7 @@ class FakeProvider:
     async def complete(self, system, user, schema):
         self.calls += 1
         assert "{created_at}" not in system and "Today is 20" in system
+        assert system.endswith(pipeline.OUTPUT_FORMAT_RULE)  # code adds it to whatever prompt is saved
         assert user  # ticket text is the user message, untouched
         out = self.outputs.pop(0) if len(self.outputs) > 1 else self.outputs[0]
         text = out if isinstance(out, str) else json.dumps(out, ensure_ascii=False)
@@ -54,7 +55,7 @@ async def test_mock_routes_clear_ticket(db):
         assert t.fields["transaction_ref"] == "TX84213907" and t.fields["amount_iqd"] == 250000
         assert t.draft_md and t.draft_md == t.ai_draft and "TX84213907" in t.draft_md
         assert tri.confidence and tri.confidence >= 0.8 and tri.category_probs
-        assert tri.prompt_version == "triage_v4" and tri.raw_output.startswith('{"category"')
+        assert tri.prompt_version == "triage_v5" and tri.raw_output.startswith('{"category"')
         assert [c["name"] for c in tri.checks] == ["schema", "grounding", "confidence", "single_issue"]
 
 

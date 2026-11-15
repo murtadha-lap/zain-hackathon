@@ -59,12 +59,19 @@ def render_created_at(dt: datetime | None) -> str:
     return as_utc(dt or utcnow()).astimezone(IRAQ_TZ).isoformat(timespec="seconds")
 
 
+# Added to every system prompt by code, so the shape of the answer does not depend on what the prompt in
+# Settings says. A prompt with no compact example let the model pretty-print the JSON and then fill its token
+# limit with blank lines, so the object never closed: 20 of 100 validation tickets with triage_v5
+# (docs/failure-case-mixed-issue.md, section 9). The schema constraint alone does not prevent that.
+OUTPUT_FORMAT_RULE = "Write the JSON object on a single line: no line breaks and no indentation."
+
+
 def render_prompt(template: str, created_at: datetime | None) -> str:
-    """The system prompt saved in Settings, with {created_at} filled in."""
+    """The system prompt saved in Settings, with {created_at} filled in and the output format rule added."""
     if not (template or "").strip():
         raise PipelineError("the system prompt is empty; set it in Settings")
     # str.replace, not .format: the prompt itself contains braces (fields{...}).
-    return template.strip().replace("{created_at}", render_created_at(created_at))
+    return template.strip().replace("{created_at}", render_created_at(created_at)) + "\n\n" + OUTPUT_FORMAT_RULE
 
 
 def parse_output(text: str) -> TriageOutput:

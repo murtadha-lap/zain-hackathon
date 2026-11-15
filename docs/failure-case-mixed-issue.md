@@ -200,7 +200,9 @@ python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split 
 # the sample of 150 training tickets used for the drafts
 python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split train --limit 150 --model-id 2
 # the current default prompt
-python ../scripts/eval_prompt.py --prompt app/prompts/triage_v4.txt --split val --model-id 2
+python ../scripts/eval_prompt.py --prompt app/prompts/triage_v5.txt --split val --model-id 2
+# the prompt before it
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v4.txt --split val --model-id 2
 # the first prompt, to see the failure again
 python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v1.txt --split val --model-id 2
 ```
@@ -228,7 +230,7 @@ The cause was again the prompt, this time by saying too much. It prescribed the 
 sentence, and both example replies opened with the same greeting and the same line, so the model copied the
 template. The prompt was also 2,000 tokens long.
 
-[`triage_v4`](../backend/app/prompts/triage_v4.txt) is a second rewrite with three aims: shorter, more
+[`triage_v4`](prompts/triage_v4.txt) is a second rewrite with three aims: shorter, more
 freedom for the model in the reply, and a reply a person would send. It describes the reply by its purpose
 ("the first answer a kind, experienced agent would send, in your own words, the way Iraqis talk") instead of
 a template, tells the model to return the customer's greeting, to ask for the transaction number only when
@@ -287,3 +289,51 @@ asks for `وعليكم السلام`, so a fine-tune on the current gold replies
 
 Both models were used with the prompt only. No model has been fine-tuned yet; training a LoRA adapter on the
 900 training tickets is the next step ([`mvp-update.md`](mvp-update.md)).
+
+## 9. The department answers, and a second failure caught on validation (`triage_v5`)
+
+The drafts of `triage_v4` read like a front desk: "قسم الحوالات راح يتابع الموضوع وياك". A routed ticket is
+answered by the team that owns it, so the reply should come from that team.
+[`triage_v5`](../backend/app/prompts/triage_v5.txt) keeps every classification rule of `triage_v4` and rewrites
+only the reply: the model is the owning team, says which team is talking near the start
+("وياك قسم الحوالات"), speaks as "we", and never says the case was sent or passed on. The two examples at
+the end of the prompt were removed, because their replies were written in the old voice.
+
+**What happened.** Before the prompt was used for a batch it was scored on the 100 validation tickets:
+
+| | `triage_v4` | `triage_v5` |
+| --- | --- | --- |
+| Model errors | 0 | **20** |
+| Category accuracy | 92 of 100 | 75 of 100 |
+| Routed to a team (gold: 88) | 79 | 70 |
+
+**The cause.** All 20 errors were the same: `Invalid JSON: EOF while parsing an object`. The raw answers
+showed why. The model had started to pretty-print the JSON, with line breaks and indentation, and after a
+few keys it produced only blank lines until it reached its limit of 1,024 output tokens (in one answer, 482
+line breaks). The JSON-schema constraint allows whitespace between tokens, so it did not stop this. With
+`triage_v4` every answer was on one line: the two examples in that prompt were compact JSON, and the model
+copied their format. Removing the examples removed the only thing that told the model how to lay out its
+answer. Each failed call also ran to the token limit, so it was slow as well as useless.
+
+**What did not work.** The model server has a structured-output option to forbid whitespace
+(`disable_any_whitespace`). The server accepted it and the answers were unchanged.
+
+**The fix.** The output format is a contract between the pipeline and the model, so code now owns it:
+`render_prompt` in [`pipeline.py`](../backend/app/services/pipeline.py) adds one line to every system prompt,
+*Write the JSON object on a single line: no line breaks and no indentation.* The prompt in Settings stays
+exactly as its author wrote it, and a later edit by an admin cannot bring the failure back.
+
+| 100 validation tickets, gemma-4-E4B | `triage_v4` | `triage_v5` | `triage_v5` with the rule |
+| --- | --- | --- | --- |
+| Model errors | 0 | 20 | **0** |
+| Category accuracy | 92 of 100 | 75 of 100 | 91 of 100 |
+| Routed to a team (gold: 88) | 79 | 70 | 85 |
+| Needed a person and reached one (of 12) | 10 | 10 | 10 |
+| Drafts that name the department in their first words | 13 of 96 | – | 97 of 97 |
+
+`triage_v5` was not run on the test split. More numbers, and what is weaker with it, are in
+[`statistics.md`](statistics.md), section 7.
+
+What we took from it: an example in a prompt teaches more than its content. Here it was also teaching the
+format, and nobody had written that down. And the validation split did its job: the failure cost one
+scoring run instead of a batch of tickets sent to the agents.

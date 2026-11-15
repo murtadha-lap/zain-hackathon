@@ -70,7 +70,7 @@ At startup the server also creates the tables and seeds the teams, routing and p
 | `LOG_LEVEL` | INFO | |
 | `ANTHROPIC_API_KEY`, ... | | Optional. Keys are pasted into Admin → Models and stored encrypted (`app/llm/keys.py`, key derived from `JWT_SECRET`); a model with no saved key reads the variable named in `api_key_env`, or the provider's usual one |
 
-Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v4`, a label recorded on each triage), `system_prompt` (the prompt text; the default is `app/prompts/triage_v4.txt`), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
+Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v5`, a label recorded on each triage), `system_prompt` (the prompt text; the default is `app/prompts/triage_v5.txt`), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
 
 ## Auth
 
@@ -103,7 +103,7 @@ To serve the local models and register them in the admin UI, see [`../docs/vllm.
 
 ## Pipeline (`app/services/pipeline.py`)
 
-1. Build the system prompt from the `system_prompt` setting (edited in Admin → Settings), filling `{created_at}` in Iraq time (+03:00). The user message is the ticket text, which is treated as data only.
+1. Build the system prompt from the `system_prompt` setting (edited in Admin → Settings), filling `{created_at}` in Iraq time (+03:00) and adding one fixed line, `OUTPUT_FORMAT_RULE` (the JSON on a single line), so the output format does not depend on the saved prompt. The user message is the ticket text, which is treated as data only.
 2. Call the model with JSON-schema constrained output. `category` comes first, so its tokens are generated first.
 3. Parse and validate with Pydantic (`TriageOutput`). If the output is invalid, retry `max_retries` times; after that, escalate with `model_error`.
 4. Compute confidence as exp(sum of the logprobs of the tokens that overlap the category value). `category_probs` come from the top_logprobs at the first value token (`services/confidence.py`).

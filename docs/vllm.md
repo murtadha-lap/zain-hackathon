@@ -94,7 +94,7 @@ curl -s http://localhost:8001/v1/chat/completions -H 'Content-Type: application/
 }' | python -c "import sys,json; r=json.load(sys.stdin); c=r['choices'][0]; print(c['message']['content']); print([(t['token'], round(t['logprob'],3)) for t in c['logprobs']['content'][:8]])"
 ```
 
-The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is in Admin → Settings (default: `backend/app/prompts/triage_v4.txt`). The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
+The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is in Admin → Settings (default: `backend/app/prompts/triage_v5.txt`). The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
 
 ## 5. GPU / memory notes (4B model, one GPU)
 

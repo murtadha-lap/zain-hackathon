@@ -8,7 +8,7 @@ no triage, no setting. The test split is locked and is refused here; measure on 
 Run it from backend/ with the backend's virtual environment, while the model server is up:
 
     cd backend
-    python ../scripts/eval_prompt.py --prompt app/prompts/triage_v4.txt --split val
+    python ../scripts/eval_prompt.py --prompt app/prompts/triage_v5.txt --split val
     python ../scripts/eval_prompt.py --prompt live --split train --limit 150
 
 --prompt live uses the prompt saved in Admin -> Settings. --model-id is the model's id in Admin -> Models.

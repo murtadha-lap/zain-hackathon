@@ -161,7 +161,7 @@ The seed with `--demo` loads 200 such tickets ([`backend/app/seed_data/demo_tick
 
 ## Results
 
-First results on the 200 locked test tickets, gemma-4-E4B with the default prompt `triage_v4`, prompt only:
+First results on the 200 locked test tickets, gemma-4-E4B with prompt `triage_v4`, prompt only:
 
 | | result |
 | --- | --- |
@@ -173,7 +173,9 @@ First results on the 200 locked test tickets, gemma-4-E4B with the default promp
 | Model errors | 0 |
 | Time for one live ticket | 5 to 12 seconds |
 
-Read these with three limits in mind. All of them are written out in [`docs/statistics.md`](docs/statistics.md):
+Read these with four limits in mind. All of them are written out in [`docs/statistics.md`](docs/statistics.md):
+
+- **The default prompt is now `triage_v5`, and it was not run on the test split.** It keeps the classification rules of `triage_v4` and rewrites the draft reply so that the owning department itself answers ("وياك قسم الحوالات") instead of a front desk that passes the ticket on. On the 100 validation tickets it scores like `triage_v4` (91 of 100 categories, 0 model errors, 85 routed). The table above is the `triage_v4` result.
 
 - **The weak number.** 11 of the 35 tickets that should reach a person were routed to a team instead. Unclear tickets are the weakest: 3 of 12 were caught. A team member still approves every reply, so nothing wrong is sent, but those tickets skip the agent.
 - **The test split was run six times, not once**, and the reply part of the prompt was improved after reading test drafts. These are development numbers, not a clean held-out result.
@@ -259,7 +261,7 @@ Environment variables (backend, see [`backend/.env.example`](backend/.env.exampl
 
 The frontend reads `BACKEND_URL` (default <http://localhost:8000>) and proxies `/api/*` there, so the auth cookie stays first-party.
 
-Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time; a new database starts with [`backend/app/prompts/triage_v4.txt`](backend/app/prompts/triage_v4.txt)), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
+Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time; a new database starts with [`backend/app/prompts/triage_v5.txt`](backend/app/prompts/triage_v5.txt); code adds one fixed line to whatever is saved: *write the JSON on a single line*), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
 
 ## Sign-in security
 
@@ -418,6 +420,7 @@ The full list with measured numbers, the failures that already happened and what
 | A prompt-only model fills `secondary_category` on every ticket | every ticket is escalated (nothing is misrouted); fixed in the system prompt, see the [failure case](docs/failure-case-mixed-issue.md) |
 | Ticket text tries to instruct the model | ticket is data only; output forced to the schema; flagged and escalated; the model can take no action |
 | Invalid JSON | schema-constrained decoding, one retry, then escalated (`model_error`) |
+| A prompt without a compact example makes the model pretty-print the JSON and never close it | code adds a one-line format rule to every system prompt, whatever an admin saves in Settings |
 | Model server down or failing | the next model of the live order runs; if every model fails, the ticket goes to the agents with `model_error` |
 | Batch started while its model is down | refused before any ticket is created (vLLM not reachable, API key missing) |
 | Server stops while a batch is running | at the next start the batch continues with the tickets it has not answered yet; if its model cannot run any more, the batch is closed as failed with the reason |

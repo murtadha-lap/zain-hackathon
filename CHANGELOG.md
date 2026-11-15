@@ -61,6 +61,15 @@ release, so write it for the people who deploy the app.
 
 ### Triage prompt
 
+- **New default system prompt, `triage_v5`: the department itself answers.** The draft reply now comes
+  from the team that owns the ticket ("وياك قسم الحوالات", "راح نراجع العملية") instead of a front desk
+  that passes it on. The classification rules are those of `triage_v4`, which moved to `docs/prompts/`.
+  On the validation split it scores like `triage_v4`; it was not run on the test split.
+- **The answer format no longer depends on the prompt.** Code adds one line to every system prompt
+  (*write the JSON on a single line*). Without it, a prompt with no compact example made the model
+  pretty-print the JSON and never close it: 20 of 100 validation tickets failed with `triage_v5`.
+- **An existing database keeps its saved prompt.** To switch, paste
+  `backend/app/prompts/triage_v5.txt` into **Admin → Settings → system prompt**.
 - **New default system prompt, `triage_v4`** (`backend/app/prompts/triage_v4.txt`). It defines every
   category, field and flag, so a model that was not fine-tuned can follow it. With the first prompt,
   Qwen3.5-4B without an adapter routed 0 of 200 test tickets; a full rewrite (`triage_v3`) brought it

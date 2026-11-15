@@ -203,7 +203,7 @@ def test_admin_crud_and_model_test(client, login):
         assert admin.delete(f"/api/models/{m['id']}").json() == {"ok": True}
 
     s = admin.put("/api/settings", json={"confidence_threshold": 0.7}).json()
-    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v4"
+    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v5"
     # the system prompt lives in settings (not a file); the version is just a label recorded on each triage
     assert "{created_at}" in s["system_prompt"]
     assert admin.put("/api/settings", json={"system_prompt": "  "}).status_code == 422

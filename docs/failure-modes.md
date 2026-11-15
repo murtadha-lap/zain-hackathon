@@ -58,6 +58,15 @@ words and 27 of 52 asked for a transaction number the customer had already given
 reply sentence by sentence. `triage_v4` describes the reply by its purpose instead
 ([`failure-case-mixed-issue.md`](failure-case-mixed-issue.md), section 8).
 
+**A new prompt made one answer in five unreadable.** `triage_v5` rewrote the draft reply and dropped the
+two examples at the end of the prompt. On the 100 validation tickets, 20 answers were then invalid: the
+model pretty-printed the JSON and filled the rest of its 1,024 tokens with blank lines, so the object never
+closed. Each of those tickets would have gone to the agents as `model_error` after a slow call. The
+examples had been showing the model the compact format. Code now adds one line to every system prompt
+(*write the JSON on a single line*), and the same prompt gives 0 errors
+([`failure-case-mixed-issue.md`](failure-case-mixed-issue.md), section 9). It was found on validation
+tickets before any batch ran with it.
+
 **The test split was used more often than planned.** It was meant to run once and ran six times, and the
 reply rewrite came from reading test drafts. This is a failure of method, not of the software. It is
 written out in [`statistics.md`](statistics.md), section 1.

@@ -18,7 +18,8 @@
   rows in a table, tried in a live order with fallback.
 - **A dataset we built.** 1,200 synthetic Iraqi-dialect tickets (900 train, 100 validation, 200 test) on
   Hugging Face. The 200 test tickets are in the repository, locked by a checksum that code verifies.
-- **First test results** (200 test tickets, gemma-4-E4B, prompt only):
+- **First test results** (200 test tickets, gemma-4-E4B, prompt `triage_v4`, prompt only; the newer default
+  `triage_v5` only changes who speaks in the draft reply and is scored on validation tickets so far):
 
 | | result |
 | --- | --- |

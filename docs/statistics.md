@@ -55,7 +55,10 @@ by a real customer. Real Iraqi messages are likely to be harder.
 | Gold decision | 165 go to a team, 35 go to a person |
 | The 35 for a person | 15 with two problems, 12 with an unclear category, 8 that try to instruct the model |
 
-## 3. The live setup: gemma-4-E4B with `triage_v4`
+## 3. The measured setup: gemma-4-E4B with `triage_v4`
+
+The default prompt has since become `triage_v5`, which changes the draft reply and was **not** run on the
+test split. Its validation numbers are in section 7.
 
 Batch 3, 15 November 2026. Model `gemma-4-E4B` (a 4-bit QAT build of Google's gemma-4-E4B-it, served by
 vLLM), prompt only, confidence threshold 0.80. The 95% intervals are Wilson intervals for 200 tickets.
@@ -179,6 +182,29 @@ Numbers on the 100 validation tickets, which were used while the prompts were wr
 [`failure-case-mixed-issue.md`](failure-case-mixed-issue.md), section 4 (Qwen3.5-4B, `triage_v1` to
 `triage_v3`). The validation split has only 12 tickets that need a person, so it cannot measure escalation
 recall well.
+
+**`triage_v5` against `triage_v4`** (100 validation tickets, gemma-4-E4B, 15 November 2026). `triage_v5` is the
+current default: the same classification rules, a draft reply in which the owning department speaks, and no
+examples.
+
+| | `triage_v4` | `triage_v5` as written | `triage_v5` with the format rule (in use) |
+| --- | --- | --- | --- |
+| Model errors (JSON never closed) | 0 | **20** | 0 |
+| Category accuracy | 92 of 100 | 75 of 100 | 91 of 100 |
+| Routed to a team (gold: 88) | 79 | 70 | 85 |
+| Routed tickets in the right category | 74 of 79 | 66 of 70 | 80 of 85 |
+| Needed a person and reached one (of 12) | 10 | 10 | 10 |
+| Fields equal to gold | 91.7% | 88.3% | 95.0% |
+| Escalated because a copied value was not in the text | 8 | 0 | 0 |
+| Drafts that name the department in their first words | 13 of 96 | – | 97 of 97 |
+| Drafts that answer `السلام عليكم` with `وعليكم السلام` | 21 of 22 | – | 23 of 23 |
+
+The format rule is one line that code adds to every system prompt (*write the JSON on a single line*). With
+the rule added to `triage_v4` as well, that prompt scores 91 of 100 with 82 routed, so differences of one
+category or a few routed tickets between these columns are noise. What is weaker with `triage_v5`: it sets
+the `missing_reference` flag on 31 tickets whose gold label does not have it (5 with `triage_v4`) and finds
+`money_already_gone` on 6 of 55 (18 with `triage_v4`). These two flags are shown to staff and do not decide
+routing. 8 of 97 drafts still contain the word `فوراً`, which the prompt forbids.
 
 ## 8. Recount it
 
