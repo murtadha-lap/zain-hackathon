@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { CategoryBadge, PriorityBadge, StatusBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
+import { LiveBadge } from "@/components/shared/live-badge"
 import { EmptyState, PageHeader, PageSkeleton } from "@/components/shared/page"
 import { UserAvatar } from "@/components/shell/user-menu"
 import { isLockedFor, ticketHref, useDebounced, useThreshold } from "@/components/tickets/lib"
@@ -21,6 +22,7 @@ import { BatchBadge, SourceFilter, sourceQuery, useSourceFilter } from "@/compon
 import { SyntheticBadge, TimeAgo } from "@/components/tickets/ticket-bits"
 import { api } from "@/lib/api"
 import { qk, useMe, useMeta, useTeams } from "@/lib/hooks"
+import { usePollUnlessLive } from "@/lib/live"
 import type { Page, TicketListItem } from "@/lib/types"
 
 const PAGE_SIZE = 25
@@ -121,11 +123,12 @@ function TicketsList() {
     [params, assignee, sort, page, source],
   )
 
+  const poll = usePollUnlessLive(30_000)
   const { data, isLoading } = useQuery({
     queryKey: qk.tickets(query),
     queryFn: () => api.get<Page<TicketListItem>>("/tickets", query),
     placeholderData: keepPreviousData,
-    refetchInterval: 30_000,
+    refetchInterval: poll,
   })
 
   const activeFilters = FILTER_KEYS.filter((k) => params.get(k)).length
@@ -212,6 +215,7 @@ function TicketsList() {
             ? "Tickets you picked up. Finish them or unassign so someone else can."
             : "Search and filter every ticket. Filters live in the URL, so you can share the view."
         }
+        actions={<LiveBadge />}
       />
 
       <div className="flex flex-wrap items-center gap-2">

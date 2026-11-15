@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useRouter } from "next/navigation"
 import { api } from "@/lib/api"
+import { usePollUnlessLive } from "@/lib/live"
 import type { Meta, MyStats, Option, Role, Team, User } from "@/lib/types"
 
 // Query keys shared across features so invalidation stays consistent.
@@ -52,10 +53,11 @@ export function useTeams(enabled = true) {
 }
 
 export function useMyStats(enabled = true) {
+  const poll = usePollUnlessLive(15_000) // live updates reload it; polling only while the stream is down
   return useQuery({
     queryKey: qk.myStats,
     queryFn: () => api.get<MyStats>("/stats/me"),
-    refetchInterval: 15_000,
+    refetchInterval: poll,
     enabled,
   })
 }

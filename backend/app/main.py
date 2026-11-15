@@ -13,8 +13,23 @@ from .db import init_db, new_session
 from .logging_utils import get_logger, setup_logging
 from .middleware import ApiGuardMiddleware
 from .models import Batch, Ticket
-from .routers import auth, batches, export, health, meta, models, routing, settings, stats, teams, telegram, tickets, users
-from .services import ai_review
+from .routers import (
+    auth,
+    batches,
+    events,
+    export,
+    health,
+    meta,
+    models,
+    routing,
+    settings,
+    stats,
+    teams,
+    telegram,
+    tickets,
+    users,
+)
+from .services import ai_review, live
 from .services import batches as batch_service
 from .services.assignment import distribute_unassigned
 from .services.telegram import poller as telegram_poller
@@ -56,6 +71,7 @@ async def lifespan(app: FastAPI):
     cfg = get_config()
     setup_logging(cfg.log_level)
     log = get_logger("main")
+    live.close_streams_on_exit()  # Ctrl+C ends the browsers' event streams, so a restart does not wait for them
     interrupted = _startup()
     _seed_demo_if_asked()
     if cfg.is_production and not cfg.cookie_secure:
@@ -123,5 +139,5 @@ async def unstorable_value(_request: Request, _exc: Exception) -> JSONResponse:
     return JSONResponse({"detail": "The request contains a value that cannot be stored or searched"}, status_code=422)
 
 
-for module in (auth, meta, users, teams, routing, models, settings, telegram, stats, tickets, batches, export, health):
+for module in (auth, meta, users, teams, routing, models, settings, telegram, stats, tickets, batches, export, events, health):
     app.include_router(module.router)

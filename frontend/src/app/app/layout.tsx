@@ -17,6 +17,7 @@ import { AppSidebar } from "@/components/shell/app-sidebar"
 import { CommandMenu } from "@/components/shell/command-menu"
 import { ThemeToggle } from "@/components/shell/user-menu"
 import { humanize, useMe } from "@/lib/hooks"
+import { useLiveUpdates } from "@/lib/live"
 
 const SEGMENT_LABEL: Record<string, string> = {
   app: "Workspace",
@@ -73,6 +74,8 @@ function sidebarOpenFromCookie(): boolean {
 export default function StaffLayout({ children }: { children: React.ReactNode }) {
   const { data: me, isLoading, isError } = useMe()
   const router = useRouter()
+  // one event stream for the whole app: pages update by themselves when data changes
+  useLiveUpdates(Boolean(me && me.role !== "customer"))
 
   useEffect(() => {
     if (isError || me?.role === "customer") router.replace("/login")

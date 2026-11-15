@@ -26,10 +26,12 @@ export function useDraft(ticket: TicketDetail, enabled: boolean) {
   const { mutate, isPending } = useMutation({
     mutationFn: (md: string) => api.put<TicketDetail>(`/tickets/${id}/draft`, { draft_md: md }),
     onMutate: () => setSaveState({ status: "saving" }),
-    onSuccess: (data, md) => {
+    onSuccess: async (data, md) => {
       serverDraft.current = data.draft_md
       if (draftRef.current === md) dirty.current = false
       setSaveState({ status: "saved", at: Date.now() })
+      // A reload of the ticket that started before this save (live updates) would bring the older draft back.
+      await qc.cancelQueries({ queryKey: qk.ticket(id) })
       qc.setQueryData(qk.ticket(id), data)
     },
     onError: (err) => setSaveState({ status: "error", message: errorMessage(err) }),

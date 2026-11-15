@@ -19,6 +19,19 @@ release, so write it for the people who deploy the app.
   `docs/failure-modes.md`. The README gained sample inputs, a results section and a complete disclosure
   table, and says plainly that no model has been fine-tuned yet.
 
+### Live updates
+
+- **Pages update by themselves.** When a ticket arrives (Telegram, a batch) or anything changes (triage
+  finished, routed, assigned, approved, a user or a setting edited by someone else), the queues, the open
+  ticket, the sidebar counters and the dashboard show it within about two seconds. The **Refresh** buttons
+  are gone; a **Live** badge takes their place.
+- The browser keeps one event stream open (`GET /api/events`, Server-Sent Events). It carries only the
+  names of what changed and ticket ids, never ticket content. While it is down (the badge says
+  *Reconnecting…*) the pages check for changes every 15 to 30 seconds, as before.
+- **Behind your own reverse proxy**, do not buffer `/api/events`. The response says so to nginx
+  (`X-Accel-Buffering: no`); other proxies may need their buffering turned off for this path. A stream
+  that gets no data falls back to the periodic check by itself.
+
 ### Ticket assignment
 
 - **Routed tickets are handed out automatically.** A ticket the model routes to a team goes straight to
@@ -93,6 +106,10 @@ release, so write it for the people who deploy the app.
   used to be added to that ticket as a follow-up, so a second problem got the first one's category and
   team. Now each message is triaged, routed and answered on its own, with its own ticket number.
   Follow-ups already stored on older tickets stay where they are.
+- **An empty Review queue says where a source's tickets are.** With *Real customers (Telegram)* or a
+  batch selected and nothing escalated, the queue used to say *No tickets match these filters*, as if
+  the tickets were missing. It now says how many tickets the source has and where they are (with the
+  teams, answered, waiting for triage), with a button that opens them in **All tickets**.
 
 ## [1.0.0] - 2026-11-14
 

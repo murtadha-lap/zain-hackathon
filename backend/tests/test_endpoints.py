@@ -201,6 +201,12 @@ def test_every_endpoint_answers(client, login, tmp_path, monkeypatch):
         assert set(call(c, "GET", "/api/stats/me").json()) >= {"escalated_open", "team_open", "assigned_to_me"}
     assert call(team, "GET", "/api/stats/me").json()["resolved_today"] == 1
 
+    # ---- live updates (the stream normally stays open: here it ends at once)
+    from app.services import live
+
+    monkeypatch.setattr(live, "STREAM_LIFETIME_S", 0)
+    assert "event: ready" in call(team, "GET", "/api/events").text
+
     # ---- exports
     lines = [json.loads(x) for x in call(admin, "GET", "/api/export/corrections.jsonl").text.splitlines() if x.strip()]
     assert len(lines) == 1 and lines[0]["meta"]["source"] == "human"

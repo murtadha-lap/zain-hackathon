@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { api } from "@/lib/api"
 import { qk } from "@/lib/hooks"
+import { useLiveStatus } from "@/lib/live"
 import type { Batch, ModelConfig, Overview, RoutingRule, Settings } from "@/lib/types"
 import { isBatchActive } from "@/components/admin/common"
 import { sourceQuery, type SourceValue } from "@/components/tickets/source-filter"
@@ -25,10 +26,11 @@ export function useSettings() {
 
 /** Dashboard numbers; scope = all data, real customers, all batches, or one batch. */
 export function useOverview(scope: SourceValue = "all") {
+  const live = useLiveStatus() === "live" // live updates reload it; polling only while the stream is down
   return useQuery({
     queryKey: [...qk.overview, scope],
     queryFn: () => api.get<Overview>("/stats/overview", sourceQuery(scope)),
-    refetchInterval: (q) => (q.state.data?.recent_batches.some(isBatchActive) ? 5_000 : 60_000),
+    refetchInterval: (q) => (live ? false : q.state.data?.recent_batches.some(isBatchActive) ? 5_000 : 60_000),
   })
 }
 

@@ -1,7 +1,8 @@
 "use client"
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { CheckCheck, RefreshCw, Search, X } from "lucide-react"
+import { ArrowRight, CheckCheck, Search, Send, X } from "lucide-react"
+import Link from "next/link"
 import { useMemo, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -9,14 +10,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { LiveBadge } from "@/components/shared/live-badge"
 import { PageHeader, RoleGuard } from "@/components/shared/page"
 import { cnChip, QueueList } from "@/components/tickets/queue-list"
-import { SourceFilter, sourceQuery, useSourceFilter } from "@/components/tickets/source-filter"
+import { SourceFilter, sourceQuery, type SourceValue, useSourceFilter } from "@/components/tickets/source-filter"
 import { useDebounced, useThreshold } from "@/components/tickets/lib"
 import { api } from "@/lib/api"
 import { qk, useMeta } from "@/lib/hooks"
+import { usePollUnlessLive } from "@/lib/live"
 import type { Page, TicketListItem } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 25
 
@@ -26,6 +28,64 @@ export default function InboxPage() {
       <ReviewQueue />
     </RoleGuard>
   )
+}
+
+interface StageCounts {
+  total: number
+  withTeams: number
+  answered: number
+  waiting: number
+}
+
+/**
+ * Empty queue while a source is selected. The source's tickets usually exist: the model was sure about them,
+ * so they went to the teams and never came here. Say that, with the numbers, instead of "no tickets match".
+ */
+function sourceEmpty(source: SourceValue, counts: StageCounts | undefined, showAll: () => void) {
+  const live = source === "live"
+  const name = live ? "real customers (Telegram)" : source === "batch" ? "the batches" : `batch #${source.slice(6)}`
+  const allSources = (
+    <Button variant="outline" size="sm" onClick={showAll}>
+      Show all sources
+    </Button>
+  )
+  if (counts && counts.total === 0) {
+    return {
+      icon: live ? Send : Search,
+      title: live ? "No tickets from real customers yet" : `No tickets from ${name}`,
+      description: live
+        ? "Messages sent to the Telegram bot become tickets. The ones the model is not sure about appear here."
+        : "Choose another source to see its escalated tickets.",
+      action: allSources,
+    }
+  }
+  const parts = counts
+    ? [
+        counts.withTeams ? `${counts.withTeams} with the teams` : "",
+        counts.answered ? `${counts.answered} answered` : "",
+        counts.waiting ? `${counts.waiting} waiting for triage` : "",
+      ].filter(Boolean)
+    : []
+  return {
+    icon: CheckCheck,
+    title: live ? "No Telegram tickets need review" : `No tickets from ${name} need review`,
+    description: counts
+      ? `This queue only holds tickets the model was not sure about. None of the ${counts.total} from ${name} is waiting here: ${parts.join(", ")}.`
+      : "This queue only holds tickets the model was not sure about.",
+    action: (
+      <div className="flex flex-wrap justify-center gap-2">
+        {counts ? (
+          <Button size="sm" asChild>
+            {/* the source choice is remembered, so All tickets opens on the same source */}
+            <Link href="/app/tickets">
+              See {counts.total === 1 ? "it" : `all ${counts.total}`} in All tickets <ArrowRight />
+            </Link>
+          </Button>
+        ) : null}
+        {allSources}
+      </div>
+    ),
+  }
 }
 
 function ReviewQueue() {
@@ -52,16 +112,31 @@ function ReviewQueue() {
     [reason, onlyUnassigned, q, source, page],
   )
 
-  const { data, isLoading, isFetching, refetch } = useQuery({
+  const poll = usePollUnlessLive(15_000) // live updates reload the queue; polling only while the stream is down
+  const { data, isLoading } = useQuery({
     queryKey: qk.tickets(query),
     queryFn: () => api.get<Page<TicketListItem>>("/tickets", query),
-    refetchInterval: 15_000,
+    refetchInterval: poll,
     placeholderData: keepPreviousData,
   })
 
   const items = data?.items
 
   const filtered = reason !== "all" || !!q || onlyUnassigned || source !== "all"
+  // Only the source is filtered and nothing of it is escalated: its tickets exist, just not in this queue
+  // (the model was sure and routed them). Count where they are, so the empty state can say so.
+  const onlySource = source !== "all" && reason === "all" && !q && !onlyUnassigned
+  const elsewhere = useQuery({
+    queryKey: qk.tickets({ ...sourceQuery(source), counts: "by-stage" }),
+    queryFn: async () => {
+      const count = (status?: string) =>
+        api.get<Page<TicketListItem>>("/tickets", { ...sourceQuery(source), status, page_size: 1 }).then((p) => p.total)
+      const [total, withTeams, answered] = await Promise.all([count(), count("routed"), count("resolved,closed")])
+      return { total, withTeams, answered, waiting: total - withTeams - answered }
+    },
+    enabled: onlySource && data?.total === 0,
+    refetchInterval: poll,
+  })
 
   return (
     <div className="space-y-6">
@@ -77,17 +152,7 @@ function ReviewQueue() {
           </span>
         }
         description="Tickets the model was not sure about. Check the labels, fix the draft and approve. Nothing is sent automatically."
-        actions={
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-                <RefreshCw className={cn(isFetching && "animate-spin")} />
-                Refresh
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>The queue also refreshes every 15 seconds</TooltipContent>
-          </Tooltip>
-        }
+        actions={<LiveBadge />}
       />
 
       <div className="space-y-3">
@@ -174,7 +239,12 @@ function ReviewQueue() {
         from="inbox"
         threshold={threshold}
         empty={
-          filtered
+          onlySource
+            ? sourceEmpty(source, elsewhere.data, () => {
+                setSource("all")
+                setPage(1)
+              })
+            : filtered
             ? {
                 icon: Search,
                 title: "No tickets match these filters",

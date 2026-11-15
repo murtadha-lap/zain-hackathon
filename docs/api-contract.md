@@ -214,6 +214,24 @@ Role column: who may call. `staff` = agent, team_member, admin.
 | PUT | `/api/settings` | admin | partial `Settings` → `Settings` |
 | GET | `/api/stats/overview` | admin | query `source` (`all` default, `live` = real customers, `batch` = all batches) or `batch_id` → `Overview` (below), every number for that scope |
 | GET | `/api/stats/me` | staff | → `{escalated_open, team_open, assigned_to_me, resolved_today, new_waiting}` (numbers) |
+| GET | `/api/events` | staff | → `text/event-stream` (below): which data changed, so the UI reloads it without a refresh button |
+
+Live updates (`backend/app/services/live.py`, `frontend/src/lib/live.ts`). The stream sends three events:
+
+```ts
+event: ready   data: {}        // first event after connecting
+event: ping    data: {}        // every 15 s while nothing changes
+event: change  data: Change    // after a database commit; a burst is merged into one event per 2 s
+
+Change = {
+  topics: ("tickets" | "batches" | "users" | "teams" | "routing" | "models" | "settings" | "telegram")[],
+  tickets?: number[] | null    // with the "tickets" topic: ids of the changed tickets, null = too many to list
+}
+```
+
+It carries no ticket content: the client loads the changed data through the normal endpoints, which apply
+the role rules. The server ends a stream after 10 minutes; the browser reconnects and its session is
+checked again. The stream lives in the memory of the one backend process.
 
 ```ts
 Overview = {

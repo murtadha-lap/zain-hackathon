@@ -36,6 +36,7 @@ ROUTE_ACCESS = {
     ("GET", "/api/models"): SIGNED_IN,
     ("GET", "/api/settings"): SIGNED_IN,
     ("GET", "/api/stats/me"): SIGNED_IN,
+    ("GET", "/api/events"): SIGNED_IN,
     ("GET", "/api/batches/names"): SIGNED_IN,
     ("GET", "/api/tickets"): SIGNED_IN,
     ("GET", "/api/tickets/{ticket_id}"): SIGNED_IN,

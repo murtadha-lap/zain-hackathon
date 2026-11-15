@@ -1,21 +1,20 @@
 "use client"
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
-import { CheckCheck, CircleCheckBig, RefreshCw, Undo2 } from "lucide-react"
+import { CheckCheck, CircleCheckBig, Undo2 } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useMemo, useState } from "react"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { LiveBadge } from "@/components/shared/live-badge"
 import { PageHeader, PageSkeleton, RoleGuard } from "@/components/shared/page"
 import { QueueList } from "@/components/tickets/queue-list"
 import { SourceFilter, sourceQuery, type SourceValue, useSourceFilter } from "@/components/tickets/source-filter"
 import { useThreshold } from "@/components/tickets/lib"
 import { api } from "@/lib/api"
 import { qk, useMe, useTeams } from "@/lib/hooks"
+import { usePollUnlessLive } from "@/lib/live"
 import type { Page, TicketListItem } from "@/lib/types"
-import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 25
 
@@ -39,10 +38,11 @@ export default function TeamPage() {
 
 function useTab(tab: (typeof TABS)[number], page: number, source: SourceValue) {
   const query = useMemo(() => ({ ...tab.query, ...sourceQuery(source), page, page_size: PAGE_SIZE }), [tab, page, source])
+  const poll = usePollUnlessLive(15_000)
   return useQuery({
     queryKey: qk.tickets(query),
     queryFn: () => api.get<Page<TicketListItem>>("/tickets", query),
-    refetchInterval: 15_000,
+    refetchInterval: poll,
     placeholderData: keepPreviousData,
   })
 }
@@ -64,7 +64,6 @@ function TeamQueue() {
   const sentBack = useTab(TABS[1], pages.sent_back, source)
   const resolved = useTab(TABS[2], pages.resolved, source)
   const results: Record<TabKey, typeof open> = { open, sent_back: sentBack, resolved }
-  const fetching = open.isFetching || sentBack.isFetching || resolved.isFetching
 
   const setTab = (value: string) => {
     const next = new URLSearchParams(params.toString())
@@ -111,26 +110,7 @@ function TeamQueue() {
             Tickets routed to your team. Review the draft, edit if needed, and approve.
           </>
         }
-        actions={
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={fetching}
-                onClick={() => {
-                  void open.refetch()
-                  void sentBack.refetch()
-                  void resolved.refetch()
-                }}
-              >
-                <RefreshCw className={cn(fetching && "animate-spin")} />
-                Refresh
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>The queue also refreshes every 15 seconds</TooltipContent>
-          </Tooltip>
-        }
+        actions={<LiveBadge />}
       />
 
       <SourceFilter
