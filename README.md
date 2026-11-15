@@ -205,7 +205,7 @@ Environment variables (backend, see [`backend/.env.example`](backend/.env.exampl
 
 The frontend reads `BACKEND_URL` (default <http://localhost:8000>) and proxies `/api/*` there, so the auth cookie stays first-party.
 
-Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time; a new database starts with [`backend/app/prompts/triage_v3.txt`](backend/app/prompts/triage_v3.txt)), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
+Runtime settings (Admin → Settings): the **system prompt** the model gets (edited in the page; keep `{created_at}`, it becomes the ticket time; a new database starts with [`backend/app/prompts/triage_v4.txt`](backend/app/prompts/triage_v4.txt)), confidence threshold (0.80), escalate when there is no confidence (on), auto-triage new tickets with the live order (on), allow cloud for live tickets (off), retries on invalid output (1), batch concurrency (8), and the Telegram bot.
 
 ## Sign-in security
 
@@ -307,7 +307,7 @@ backend/            FastAPI app: routers, pipeline, checks, confidence, LLM prov
 frontend/           Next.js app: staff workspace, admin console, shared components
 data/               dataset download target (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
-docs/               api-contract.md, vllm.md, failure-case-mixed-issue.md, prompts/ (the first system prompt, kept for the failure case)
+docs/               api-contract.md, vllm.md, failure-case-mixed-issue.md, prompts/ (the earlier system prompts, kept for the failure case)
 scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows),
                     eval_prompt.py (scores a system prompt on the train or validation split)
 start.bat stop.bat  run the app in the background on Windows, without Docker

@@ -30,7 +30,7 @@ vllm serve Qwen/Qwen3.5-4B \
 ```
 
 * `--enable-lora --lora-modules NAME=PATH`: serves the fine-tuned adapter under the model name `zain-triage-lora`. The base model is still served under `Qwen/Qwen3.5-4B`. One server can therefore answer as **both** the LoRA model and the base model; the request's `model` field picks one.
-* `--max-model-len 4096`: the default system prompt (about 2,000 tokens), the JSON answer (up to 1,024 tokens) and a ticket of up to about 3,000 Arabic characters fit, and a shorter context leaves more GPU memory for the KV cache, which lets the server handle more concurrent requests. Use `8192` if customers send longer messages (Telegram allows 4,096 characters).
+* `--max-model-len 4096`: the default system prompt (about 1,400 tokens), the JSON answer (up to 1,024 tokens) and a ticket of up to about 4,500 Arabic characters fit, and a shorter context leaves more GPU memory for the KV cache, which lets the server handle more concurrent requests.
 * `--max-logprobs 20`: the upper limit a request may ask for. The backend asks for 5.
 * `--logprobs-mode processed_logprobs`: return the logprobs **after** processing, which includes the JSON-schema constraint. The pipeline should measure exactly this: "given that the output must be one of the 9 category values, how sure is the model about this one?" The default is raw logprobs, taken before the grammar mask. Raw logprobs spread probability mass over tokens the grammar would never allow, so they underestimate confidence and make the threshold harder to calibrate. Pick the threshold on the validation split **with the same mode you use in production**.
 
@@ -77,7 +77,7 @@ curl -s http://localhost:8001/v1/chat/completions -H 'Content-Type: application/
 }' | python -c "import sys,json; r=json.load(sys.stdin); c=r['choices'][0]; print(c['message']['content']); print([(t['token'], round(t['logprob'],3)) for t in c['logprobs']['content'][:8]])"
 ```
 
-The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is in Admin → Settings (default: `backend/app/prompts/triage_v3.txt`). The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
+The exact schema the backend sends is `app/schemas.py::triage_json_schema()`, and the full system prompt is in Admin → Settings (default: `backend/app/prompts/triage_v4.txt`). The first tokens should spell `{"category": "failed_transfer"`, and the tokens of `failed_transfer` should have logprobs close to 0 (probability close to 1).
 
 ## 5. GPU / memory notes (4B model, one GPU)
 

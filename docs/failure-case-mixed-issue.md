@@ -7,7 +7,8 @@ sent **0 tickets to a team** and 197 to the agents, 193 of them with the reason 
 filling `secondary_category` on every ticket, and the pipeline treats a secondary category as a second
 problem. The cause was the system prompt: it named the key but never said what it means. A prompt rewritten
 from zero, developed on the training split only, brought the same model on the same 200 tickets to **151
-routed with 97% of them in the right category**, and raised category accuracy from 75.5% to 91.5%.
+routed with 97% of them in the right category**, and raised category accuracy from 75.5% to 91.5%. A second
+rewrite then made the prompt a third shorter and fixed the draft replies (section 8).
 
 No customer was affected and no ticket went to a wrong team: the failure made the system ask people for
 everything, which is the direction it is designed to fail in.
@@ -78,8 +79,8 @@ and low confidence became the main reason for escalation.
 ### Step 2: a prompt designed from zero (`triage_v3`)
 
 The one-sentence patch showed that the base model follows what the prompt says. The prompt was therefore
-rewritten to say everything the labels assume: [`backend/app/prompts/triage_v3.txt`](../backend/app/prompts/triage_v3.txt).
-It is now the default prompt of the app.
+rewritten to say everything the labels assume: [`docs/prompts/triage_v3.txt`](prompts/triage_v3.txt).
+It became the default prompt of the app, until `triage_v4` replaced it (section 8).
 
 How it was built:
 
@@ -162,7 +163,7 @@ The fix is not complete, and the open points are measured too.
 - **The fine-tuned model was not tested with it.** The prompt is one setting for all models, and the LoRA
   adapter was not being served when this was done. An adapter trained with `triage_v1` has to be retrained
   or measured with `triage_v3` before it is used.
-- **Existing databases keep their saved prompt.** `triage_v3` is the default for a new database; a
+- **Existing databases keep their saved prompt.** The current default applies to a new database; a
   deployment that already runs gets it by pasting the file into Admin → Settings.
 
 One disclosure on method: the test split is locked for prompt work. The failure was found on a test batch,
@@ -190,9 +191,11 @@ redesign and all of its drafts used training tickets only.
 ```bash
 cd backend
 # score any prompt on the validation split (writes nothing; --model-id is the model's id in Admin -> Models)
-python ../scripts/eval_prompt.py --prompt app/prompts/triage_v3.txt --split val --model-id 2
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split val --model-id 2
 # the sample of 150 training tickets used for the drafts
-python ../scripts/eval_prompt.py --prompt app/prompts/triage_v3.txt --split train --limit 150 --model-id 2
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split train --limit 150 --model-id 2
+# the current default prompt
+python ../scripts/eval_prompt.py --prompt app/prompts/triage_v4.txt --split val --model-id 2
 # the first prompt, to see the failure again
 python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v1.txt --split val --model-id 2
 ```
@@ -203,3 +206,63 @@ model in Admin → Batches.
 The same night showed a second, smaller failure: the first batch stopped at 174 of 200 when the terminal
 running the server was closed. Batches now continue after a restart; see the
 [changelog](../CHANGELOG.md).
+
+## 8. After the fix: a shorter prompt and better replies (`triage_v4`)
+
+`triage_v3` fixed the routing and left a second problem that the numbers above do not show: the draft
+replies were poor. Reading them next to the gold replies showed why.
+
+| the drafts of `triage_v3`, 200 test tickets, gemma-4-E4B | |
+| --- | --- |
+| Start with the same two words, `هلا بيك` | 140 of 200 |
+| Answer `السلام عليكم` with `وعليكم السلام` | 0 of 42 |
+| Ask for the transaction number although the customer gave it | 27 of 52 |
+| Repeat the reference the customer gave | 22 of 52 |
+
+The cause was again the prompt, this time by saying too much. It prescribed the reply sentence by
+sentence, and both example replies opened with the same greeting and the same line, so the model copied the
+template. The prompt was also 2,000 tokens long.
+
+[`triage_v4`](../backend/app/prompts/triage_v4.txt) is a second rewrite with three aims: shorter, more
+freedom for the model in the reply, and a reply a person would send. It describes the reply by its purpose
+("the first answer a kind, experienced agent would send, in your own words, the way Iraqis talk") instead of
+a template, tells the model to return the customer's greeting, to ask for the transaction number only when
+none was given, and never to ask for a card number, a PIN or a code. It was developed on training tickets
+with the model the project had moved to, gemma-4-E4B. The last three drafts were also scored on the
+validation split, and the final one ran once on the test split.
+
+**Test split, 200 tickets, gemma-4-E4B, one batch per prompt:**
+
+| | `triage_v3` | `triage_v4` |
+| --- | --- | --- |
+| Prompt size | about 2,050 tokens | about 1,390 tokens |
+| Routed to teams (gold: 165) | 156 | **164** |
+| Category accuracy | 94.5% | 94.0% |
+| Category accuracy of the routed tickets | 96.8% | 97.0% |
+| Agreement with the gold escalation decision | 85.5% | 88.5% |
+| Tickets that should escalate and did | 71.4% | 68.6% |
+| Escalated because a copied value was not in the text | 15 | 6 |
+| Median time per ticket in the batch | 31.9 s | 13.0 s |
+| Drafts that answer `السلام عليكم` with `وعليكم السلام` | 0 of 42 | **41 of 42** |
+| Drafts that start with the most common opener | 140 of 200 | 53 of 188 |
+| Drafts that ask for a reference the customer gave | 27 of 52 | **1 of 48** |
+| Drafts that repeat the reference the customer gave | 22 of 52 | 35 of 48 |
+
+Classification stayed where it was and the replies changed. Shorter drafts of the prompt were tried and
+measured too, and two of them failed in ways worth recording:
+
+- A 1,200-token draft lost the list of example amounts. The model went back to rewriting `١٣٠ الف` as
+  `130 الف`, which fails the grounding check, and its shortened definition of *instruction in text*
+  flagged 16 ordinary pleas such as "return my money" as instructions. 109 of 150 routed instead of 129.
+- Without the list of which team takes which category, the reply named a wrong team in about a quarter of
+  the drafts (top-ups sent to Accounts, login problems to Support).
+
+So the prompt is as short as the measurements allowed, not as short as possible.
+
+What is still weak in the replies: some still ask for "any other details", a few suggest something the
+prompt does not know (visiting a branch, a menu name in the app), and the dialect is uneven. The draft is a
+first version for a person to approve, and the edit size per model is measured in the batches. One more
+tension is open: the gold replies of the dataset answer `السلام عليكم` with `سلام عليكم`, and the prompt now
+asks for `وعليكم السلام`, so a fine-tune on the current gold replies would pull the other way.
+
+`triage_v4` was measured on gemma-4-E4B only. Qwen3.5-4B was no longer being served when it was written.

@@ -34,14 +34,18 @@ release, so write it for the people who deploy the app.
 
 ### Triage prompt
 
-- **New default system prompt, `triage_v3`** (`backend/app/prompts/triage_v3.txt`). It defines every
-  category, field and flag, so a model that was not fine-tuned can follow it: Qwen3.5-4B without an
-  adapter went from 0 to 151 of 200 test tickets routed, and from 75.5% to 91.5% category accuracy.
-  The story is in `docs/failure-case-mixed-issue.md`.
+- **New default system prompt, `triage_v4`** (`backend/app/prompts/triage_v4.txt`). It defines every
+  category, field and flag, so a model that was not fine-tuned can follow it. With the first prompt,
+  Qwen3.5-4B without an adapter routed 0 of 200 test tickets; a full rewrite (`triage_v3`) brought it
+  to 151 and from 75.5% to 91.5% category accuracy. The story is in `docs/failure-case-mixed-issue.md`.
+- **Better draft replies.** `triage_v4` is a third shorter than `triage_v3` and describes the reply
+  instead of prescribing it. On gemma-4-E4B the drafts now answer `السلام عليكم` with `وعليكم السلام`
+  (41 of 42, before 0), no longer all start with the same words, and ask for the transaction number
+  only when the customer gave none (1 of 48, before 27 of 52). 164 of 200 test tickets are routed.
 - **An existing database keeps its saved prompt.** To switch, paste the file into
-  **Admin → Settings → system prompt** and set the version to `triage_v3`.
-- The prompt is about 2,000 tokens instead of about 190. Serve vLLM with `--max-model-len 4096` or
-  more; 8192 if customers send very long messages.
+  **Admin → Settings → system prompt** and set the version to `triage_v4`.
+- The prompt is about 1,400 tokens instead of about 190. Serve vLLM with `--max-model-len 4096` or
+  more.
 
 ### Batches
 

@@ -30,11 +30,11 @@ SEED_ROUTING = {
     "general_question": ("general_support", "low"),
 }
 
-# The default system prompt is the file app/prompts/triage_v3.txt. Admins edit the live copy in Settings, and a
+# The default system prompt is the file app/prompts/triage_v4.txt. Admins edit the live copy in Settings, and a
 # database that already has a saved prompt keeps it. "{created_at}" is replaced with the ticket time (Iraq time)
 # on every triage. How this prompt was designed and measured: docs/failure-case-mixed-issue.md.
 # A fine-tuned adapter must be trained with the prompt it is served with.
-DEFAULT_PROMPT_VERSION = "triage_v3"
+DEFAULT_PROMPT_VERSION = "triage_v4"
 DEFAULT_SYSTEM_PROMPT = (
     (Path(__file__).resolve().parent.parent / "prompts" / f"{DEFAULT_PROMPT_VERSION}.txt").read_text(encoding="utf-8").strip()
 )

@@ -54,7 +54,7 @@ async def test_mock_routes_clear_ticket(db):
         assert t.fields["transaction_ref"] == "TX84213907" and t.fields["amount_iqd"] == 250000
         assert t.draft_md and t.draft_md == t.ai_draft and "TX84213907" in t.draft_md
         assert tri.confidence and tri.confidence >= 0.8 and tri.category_probs
-        assert tri.prompt_version == "triage_v3" and tri.raw_output.startswith('{"category"')
+        assert tri.prompt_version == "triage_v4" and tri.raw_output.startswith('{"category"')
         assert [c["name"] for c in tri.checks] == ["schema", "grounding", "confidence", "single_issue"]
 
 
