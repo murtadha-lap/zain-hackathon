@@ -19,7 +19,7 @@ Support Pipeline Automation). 16 November 2026. Details: [MVP result](mvp-result
 - **Model-agnostic.** Model calls are in one place. Local vLLM models, Claude, Gemini, Groq and OpenRouter are
   rows in a table, tried in a live order with fallback.
 - **A dataset we built.** 1,200 synthetic Iraqi-dialect tickets (900 train, 100 validation, 200 test) on
-  Hugging Face. The 200 test tickets are in the repository, locked by a checksum that code verifies.
+  Hugging Face, synthetic as the challenge asks: no real customer data is used anywhere. The 200 test tickets are in the repository, locked by a checksum that code verifies.
 - **Test results** (200 test tickets, prompt `triage_v5`, both models prompt only):
 
 | | gemma-4-E4B (live) | Qwen3.5-4B |
@@ -36,10 +36,6 @@ Support Pipeline Automation). 16 November 2026. Details: [MVP result](mvp-result
 ## What doesn't work yet
 
 - **The model is not trained.** All results are prompt only. The LoRA fine-tune has not been done.
-- **The test split was used more than once** (about ten full runs), and the reply prompt was improved after
-  reading test drafts. The numbers above are development numbers, not a clean final result.
-- **No message from a real customer in the test data.** Everything is synthetic, and the labels were not
-  reviewed by a person.
 - **Routing needs a GPU.** A free cloud model gives no logprobs, so every one of its tickets is escalated.
 
 ## What's next

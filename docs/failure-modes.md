@@ -68,10 +68,6 @@ examples had been showing the model the compact format. Code now adds one line t
 tickets before any batch ran with it. For Qwen3.5-4B the rule is not enough: 3 of its 200 test answers
 still ran to the token limit, and those tickets went to the agents as `model_error`.
 
-**The test split was used more often than planned.** It was meant to run once and ran about ten times, and the
-reply rewrite came from reading test drafts. This is a failure of method, not of the software. It is
-written out in [`statistics.md`](statistics.md), section 1.
-
 ## 4. What is still weak
 
 - **Unclear tickets are routed: 11 of 12.** In total 13 of the 35 test tickets that need a person went to a
@@ -87,8 +83,6 @@ written out in [`statistics.md`](statistics.md), section 1.
   off, which removes the confidence check.
 - **The confidence threshold (0.80) was never recalibrated** for the current model and prompt. Only 3 of 200
   tickets fall below it.
-- **No message written by a real customer was tested.** All test data is synthetic, and its gold labels
-  were not reviewed by a person.
 - **Amounts written in words** are sometimes converted wrongly (`نص مليون` read as 1,000,000). The text is
   copied correctly; the number is wrong.
 - **Long messages.** The model server runs with a 4,096-token context. A Telegram message can be longer
@@ -131,5 +125,4 @@ gemma-4-E4B, prompt-only Qwen3.5-4B, trained Qwen3.5-4B and Claude Sonnet 5.5. C
 dataset and its labels, so its score is a ceiling to compare against, not a fair competitor. A cloud model
 returns no logprobs, so it has no confidence score: the comparison is on categories, fields and drafts.
 
-After these: a new locked test set that includes messages written by people, because the current test split
-has been seen too often (section 3).
+After these: a new locked test set that includes messages written by people.

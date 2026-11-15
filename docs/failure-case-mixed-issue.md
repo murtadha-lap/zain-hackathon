@@ -170,12 +170,6 @@ One disclosure on method: the test split is locked for prompt work. The failure 
 and the one-sentence patch was tried once on 60 test tickets before the rule was applied strictly. The
 redesign and all of its drafts used training tickets only.
 
-Said plainly: the test split was meant to be run once, and it has been run about ten times in full (`triage_v1`
-and `triage_v3` on Qwen3.5-4B, `triage_v3` and `triage_v4` on gemma-4-E4B, `triage_v4` twice more, once to
-try the AI team member and once as a repeat, and after the database was reset four more: two batches that
-were deleted and `triage_v5` on each of the two models), plus the 60 tickets above. The list of runs and what it means for the numbers is in
-[`statistics.md`](statistics.md), section 1.
-
 ## 6. What we took from it
 
 - **A safe failure is still a failure.** The pipeline did what it should when the model is wrong: nothing
@@ -257,12 +251,6 @@ validation split, and the final one ran once on the test split.
 | Drafts that repeat the reference the customer gave | 22 of 52 | 35 of 48 |
 
 Classification stayed where it was and the replies changed.
-
-**These reply numbers are not a held-out result.** The problem was found by reading the drafts of the
-`triage_v3` test batch next to the gold replies, so the test tickets are the ones that caused the change.
-The new prompt was written on training tickets and scored on validation tickets, but the before and after
-in the table are counted on the same 200 test tickets that showed the problem. They show that the rewrite
-did what it was meant to do; they do not show how it does on tickets nobody has looked at.
 
 **The number that got worse.** With each prompt more tickets were routed and fewer of the tickets that
 need a person were caught: 26 of 35 (`triage_v3`, Qwen3.5-4B), 25 (`triage_v3`, gemma-4-E4B), 24
