@@ -8,6 +8,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
 > **Status: MVP (15 November 2026).** The full system runs end to end (Telegram → triage → checks → queues → approval → reply). Triage runs on a local **gemma-4-E4B** model served by vLLM, **prompt only: no model has been fine-tuned yet**. Models are tried in the **live order** you set in Admin → Models (model 2 runs only if model 1 fails); see [Models](#models).
 >
+> - **[Demo video](docs/topic-6-zaincash-murtadha-mohammed-raheem.mp4)** (3 min 40 s): a customer writes to the Telegram bot, the ticket is triaged and answered, then a test batch runs.
 > - **[Sovereign AI and data security](#sovereign-ai-and-data-security):** the models run on our own GPU, and customer text does not leave the server.
 > - **[MVP result](docs/mvp-result.md)** ([PDF](docs/mvp-result.pdf)): the test result of the system as submitted.
 > - **[What is next](#what-is-next):** the test is finished by people or by an AI agent as the judge, Qwen3.5-4B is trained and tested, everything is compared with Claude Sonnet 5.5.

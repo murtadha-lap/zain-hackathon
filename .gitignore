@@ -20,6 +20,8 @@ out/
 .env.local
 .env.docker
 .jwt_secret
+# full-size recordings: the repository keeps a compressed copy (GitHub refuses files over 100 MB)
+*.original.mp4
 adapters/
 
 # OS / editors
