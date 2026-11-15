@@ -91,6 +91,7 @@ export const ROLE_HOME: Record<Role, string> = {
   agent: "/app/inbox",
   team_member: "/app/team",
   admin: "/app/admin",
+  ai_agent: "/login", // the AI team member never signs in
 }
 
 export const STAFF_ROLES: Role[] = ["agent", "team_member", "admin"]

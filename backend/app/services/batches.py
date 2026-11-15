@@ -23,6 +23,7 @@ from ..db import new_session
 from ..llm.keys import resolve_api_key
 from ..logging_utils import get_logger, mask_pii
 from ..models import Batch, ModelConfig, Ticket, Triage, utcnow
+from .ai_review import run_review
 from .evaluation import EvalItem, compute_eval
 from .pipeline import PipelineError, render_prompt, resolve_model, triage_ticket
 from .pricing import cost_usd, is_local, prices_for_row
@@ -141,6 +142,12 @@ async def run_batch(batch_id: int) -> None:
             b.finished_at = utcnow()
             s.add(b)
             s.commit()
+    # chosen when the batch was started: the AI team member now works the routed tickets
+    with new_session() as s:
+        b = s.get(Batch, batch_id)
+        review = b is not None and b.reviewer_model_id is not None and b.review_status in ("queued", "running")
+    if review:
+        await run_review(batch_id)
 
 
 async def resume_interrupted(batch_ids: list[int]) -> None:

@@ -240,3 +240,17 @@ class Batch(SQLModel, table=True):
     est_cost_usd: float | None = Field(default=None)
     latency_p50_ms: int | None = Field(default=None)
     latency_p95_ms: int | None = Field(default=None)
+    # AI team member (services/ai_review.py): a model that reviews the routed tickets like a team member would,
+    # edits the draft where needed and approves it. None = the routed tickets go to the people in the team.
+    reviewer_model_id: int | None = Field(default=None)
+    reviewer_model_name: str | None = Field(default=None, max_length=255)
+    review_status: str | None = Field(default=None, max_length=16)  # queued | running | completed | failed
+    review_total: int | None = Field(default=None)
+    review_done: int | None = Field(default=None)
+    review_failed: int | None = Field(default=None)
+    review_tokens_in: int | None = Field(default=None)
+    review_tokens_out: int | None = Field(default=None)
+    review_cost_usd: float | None = Field(default=None)
+    review_error: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
+    review_started_at: datetime | None = Field(default=None)
+    review_finished_at: datetime | None = Field(default=None)

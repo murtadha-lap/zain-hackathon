@@ -2,9 +2,10 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query"
 import type { ColumnDef } from "@tanstack/react-table"
-import { ArrowDownUp, FilterX, Search, ShieldAlert, X } from "lucide-react"
+import { ArrowDownUp, FilterX, Lock, Search, ShieldAlert, X } from "lucide-react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,10 +15,10 @@ import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState, PageHeader, PageSkeleton } from "@/components/shared/page"
 import { UserAvatar } from "@/components/shell/user-menu"
-import { ticketHref, useDebounced, useThreshold } from "@/components/tickets/lib"
+import { isLockedFor, ticketHref, useDebounced, useThreshold } from "@/components/tickets/lib"
 import { MultiSelect } from "@/components/tickets/multi-select"
 import { BatchBadge, SourceFilter, sourceQuery, useSourceFilter } from "@/components/tickets/source-filter"
-import { AssignToMeButton, SyntheticBadge, TimeAgo } from "@/components/tickets/ticket-bits"
+import { SyntheticBadge, TimeAgo } from "@/components/tickets/ticket-bits"
 import { api } from "@/lib/api"
 import { qk, useMe, useMeta, useTeams } from "@/lib/hooks"
 import type { Page, TicketListItem } from "@/lib/types"
@@ -180,16 +181,17 @@ function TicketsList() {
             <span className="inline-flex items-center gap-2 text-sm whitespace-nowrap">
               <UserAvatar name={row.original.assignee_name} className="size-6" />
               {row.original.assignee_id === me?.id ? "You" : row.original.assignee_name}
+              {isLockedFor(row.original, me) ? <Lock className="text-muted-foreground size-3.5" aria-label="Locked" /> : null}
             </span>
           ) : row.original.status === "resolved" || row.original.status === "closed" ? (
             <span className="text-muted-foreground text-xs">—</span>
           ) : (
-            <AssignToMeButton ticketId={row.original.id} />
+            <span className="text-muted-foreground text-xs whitespace-nowrap">Unassigned</span>
           ),
       },
       { header: "Created", cell: ({ row }) => <TimeAgo value={row.original.created_at} /> },
     ],
-    [threshold, me?.id],
+    [threshold, me],
   )
 
   return (
@@ -305,7 +307,15 @@ function TicketsList() {
         columns={columns}
         data={data?.items}
         loading={isLoading}
-        onRowClick={(t) => router.push(ticketHref(t.id, assignedToMe ? "assigned" : "tickets"))}
+        onRowClick={(t) => {
+          if (isLockedFor(t, me)) {
+            toast.info(`${t.ref} is being handled by ${t.assignee_name}`, {
+              description: "Only they can open it until it is finished or released.",
+            })
+            return
+          }
+          router.push(ticketHref(t.id, assignedToMe ? "assigned" : "tickets"))
+        }}
         empty={
           activeFilters
             ? {

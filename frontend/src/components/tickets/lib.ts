@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useState } from "react"
 import { api } from "@/lib/api"
 import { qk } from "@/lib/hooks"
-import type { Role, Settings, TicketDetail, TicketStatus } from "@/lib/types"
+import type { Role, Settings, TicketDetail, TicketStatus, User } from "@/lib/types"
 
 // Calibrated confidence threshold (staff only), for the tick on list meters.
 export function useThreshold() {
@@ -25,6 +25,11 @@ export const isTriaging = (s: TicketStatus | undefined) => !!s && TRIAGING.inclu
 export const isFinished = (s: TicketStatus | undefined) => !!s && FINISHED.includes(s)
 
 export const isReviewer = (role: Role | undefined) => role === "agent" || role === "admin"
+
+// An open ticket someone else holds: only they can open and edit it. Admins can always look.
+export function isLockedFor(t: { assignee_id: number | null; status: TicketStatus }, me: User | undefined) {
+  return !!me && me.role !== "admin" && t.assignee_id !== null && t.assignee_id !== me.id && !isFinished(t.status)
+}
 
 // Draft replies should be short; the footer warns above this.
 export const DRAFT_WORD_LIMIT = 60

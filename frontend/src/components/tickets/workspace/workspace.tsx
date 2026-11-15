@@ -1,10 +1,10 @@
 "use client"
 
-import { useQuery } from "@tanstack/react-query"
-import { FileQuestion, History, ShieldAlert, Tags } from "lucide-react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { FileQuestion, History, Lock, ShieldAlert, Tags } from "lucide-react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -37,22 +37,34 @@ export function TicketWorkspace({ id }: { id: string }) {
     refetchInterval: (q) => (isTriaging(q.state.data?.status) ? 3000 : false),
   })
 
+  useTakeOnOpen(ticket, me)
+
   if (isLoading || !me) return <WorkspaceSkeleton />
 
   if (error || !ticket) {
     const status = error instanceof ApiError ? error.status : 0
     return (
       <EmptyState
-        icon={status === 403 ? ShieldAlert : FileQuestion}
-        title={status === 403 ? "This ticket belongs to another team" : status === 404 ? "Ticket not found" : "Could not load the ticket"}
+        icon={status === 423 ? Lock : status === 403 ? ShieldAlert : FileQuestion}
+        title={
+          status === 423
+            ? "Someone else is working on this ticket"
+            : status === 403
+              ? "This ticket belongs to another team"
+              : status === 404
+                ? "Ticket not found"
+                : "Could not load the ticket"
+        }
         description={
-          status === 403
-            ? "You can only open tickets in your team's queue."
-            : status === 404
-              ? "It may have been removed, or the link is wrong."
-              : error instanceof Error
-                ? error.message
-                : undefined
+          status === 423
+            ? `${error instanceof Error ? error.message : "It is assigned to someone else"}. Only they can open and edit it until they finish or release it.`
+            : status === 403
+              ? "You can only open tickets in your team's queue."
+              : status === 404
+                ? "It may have been removed, or the link is wrong."
+                : error instanceof Error
+                  ? error.message
+                  : undefined
         }
         action={
           <Button asChild variant="outline" size="sm">
@@ -64,6 +76,27 @@ export function TicketWorkspace({ id }: { id: string }) {
   }
 
   return <WorkspaceBody key={ticket.id} ticket={ticket} me={me} backHref={backHref} backLabel={backLabel} />
+}
+
+// Opening an open ticket nobody holds makes it yours; from then on nobody else can open it.
+// Admins only look, and finished tickets stay as they are.
+function useTakeOnOpen(ticket: TicketDetail | undefined, me: User | undefined) {
+  const qc = useQueryClient()
+  const tried = useRef<number | null>(null)
+  const id = ticket?.id
+  const unassignedOpen = !!ticket && ticket.assignee_id === null && !isFinished(ticket.status)
+  useEffect(() => {
+    if (!id || !me || me.role === "admin" || !unassignedOpen || tried.current === id) return
+    tried.current = id
+    api
+      .post<TicketDetail>(`/tickets/${id}/open`)
+      .then((detail) => {
+        qc.setQueryData(qk.ticket(String(id)), detail)
+        void qc.invalidateQueries({ queryKey: ["tickets"] })
+        void qc.invalidateQueries({ queryKey: qk.myStats })
+      })
+      .catch(() => void qc.invalidateQueries({ queryKey: qk.ticket(String(id)) })) // someone was faster: show the lock
+  }, [id, me, unassignedOpen, qc])
 }
 
 function WorkspaceBody({

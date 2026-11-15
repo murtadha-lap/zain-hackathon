@@ -7,6 +7,7 @@ class Role(str, Enum):
     agent = "agent"
     team_member = "team_member"
     admin = "admin"
+    ai_agent = "ai_agent"  # the AI team member (services/ai_review.py); never signs in
 
 
 class Category(str, Enum):
@@ -179,6 +180,7 @@ ROLE_LABELS = {
     "agent": "Human agent",
     "team_member": "Team member",
     "admin": "Admin",
+    "ai_agent": "AI team member",
 }
 
 PROVIDER_LABELS = {

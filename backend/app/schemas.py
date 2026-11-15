@@ -609,6 +609,36 @@ class ModelCompareRow(APIModel):
     unedited_rate: float | None
     avg_edit_ratio: float | None
     relabel_rate: float | None
+    # the AI team member's review of this model's drafts (services/ai_review.py)
+    ai_reviewed: int = 0
+    ai_edited: int = 0
+    ai_edit_rate: float | None = None
+    ai_avg_edit_ratio: float | None = None
+
+
+class AiReviewOut(APIModel):
+    """The AI team member on one batch: progress of its run, and how many drafts it had to edit."""
+    status: Literal["queued", "running", "completed", "failed"] | None   # None: the batch has no AI team member
+    model_config_id: int | None
+    model_name: str | None
+    total: int                       # tickets given to it in this run
+    done: int
+    failed: int                      # could not review: passed to a person in the team
+    tokens_in: int | None
+    tokens_out: int | None
+    cost_usd: float | None
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    reviewed: int                    # replies it approved
+    sent_as_is: int
+    edited: int
+    edit_rate: float | None          # edited / reviewed
+    avg_edit_ratio: float | None     # mean edit size over every reviewed reply: 0 = as is, 1 = rewritten
+    avg_edit_ratio_edited: float | None  # mean edit size of the edited replies only
+    small_edits: int                 # edit size under 0.15
+    medium_edits: int                # 0.15 to 0.5
+    large_edits: int                 # 0.5 and more: mostly rewritten
 
 
 class BatchName(APIModel):
@@ -637,6 +667,8 @@ class BatchTicketOut(APIModel):
     final_category: str | None        # the ticket's category now (after any human fix)
     edit_ratio: float | None          # of the approved reply
     approved_by: str | None
+    approved_by_ai: bool = False      # the AI team member approved it
+    review_note: str | None = None    # the AI team member's reason
 
 
 class BatchOut(APIModel):
@@ -664,6 +696,7 @@ class BatchOut(APIModel):
     latency_p50_ms: int | None
     latency_p95_ms: int | None
     human: HumanStatsOut
+    ai_review: AiReviewOut
     error: str | None
     created_by_name: str
     created_at: datetime
@@ -676,6 +709,14 @@ class BatchCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str | None = Field(default=None, max_length=255)
+    model_config_id: int
+    # an AI team member reviews the routed tickets with this model, instead of the people in the teams
+    reviewer_model_config_id: int | None = None
+
+
+class BatchReviewIn(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     model_config_id: int
 
 

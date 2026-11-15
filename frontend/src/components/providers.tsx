@@ -17,7 +17,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             refetchOnWindowFocus: false,
             // Don't hammer the API on auth/permission/validation errors.
             retry: (count, err) =>
-              !(err instanceof ApiError && [401, 403, 404, 422].includes(err.status)) && count < 2,
+              !(err instanceof ApiError && [401, 403, 404, 422, 423].includes(err.status)) && count < 2,
           },
         },
       }),

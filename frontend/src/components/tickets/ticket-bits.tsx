@@ -1,7 +1,7 @@
 "use client"
 
 import { useMutation } from "@tanstack/react-query"
-import { Check, Copy, FlaskConical, Loader2, UserPlus } from "lucide-react"
+import { Check, Copy, FlaskConical, Lock } from "lucide-react"
 import { useState } from "react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
@@ -12,7 +12,7 @@ import { UserAvatar } from "@/components/shell/user-menu"
 import { copyText, useTicketInvalidation } from "@/components/tickets/lib"
 import { api, errorMessage } from "@/lib/api"
 import { dateTime, timeAgo } from "@/lib/format"
-import { useLabel, useMe } from "@/lib/hooks"
+import { useLabel } from "@/lib/hooks"
 import type { Flag, TicketDetail } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -106,39 +106,52 @@ export function useAssign(ticketId: number) {
     mutationFn: (userId: number | null) => api.post<TicketDetail>(`/tickets/${ticketId}/assign`, { user_id: userId }),
     onSuccess: (data, userId) => {
       invalidate(ticketId, data)
-      toast.success(userId === null ? `Unassigned ${data.ref}` : `${data.ref} is assigned to you`)
+      toast.success(
+        userId === null
+          ? data.assignee_name
+            ? `${data.ref} went to ${data.assignee_name}`
+            : `Released ${data.ref}`
+          : `${data.ref} is assigned to you`,
+      )
     },
     onError: (err) => toast.error("Could not change the assignee", { description: errorMessage(err) }),
   })
 }
 
-// Inline "Assign to me" for list rows; never triggers the row click.
-// Admins don't pick up tickets themselves, so they just see "Unassigned".
-export function AssignToMeButton({ ticketId, className }: { ticketId: number; className?: string }) {
-  const { data: me } = useMe()
-  const assign = useAssign(ticketId)
-  if (me?.role === "admin") {
-    return <span className={cn("text-muted-foreground text-xs whitespace-nowrap", className)}>Unassigned</span>
+// Who holds a ticket, for list rows: avatar, a lock when it is someone else's, or "Unassigned".
+export function AssigneeCell({
+  ticket,
+  meId,
+  locked,
+}: {
+  ticket: { assignee_id: number | null; assignee_name: string | null; status: string }
+  meId: number | undefined
+  locked: boolean
+}) {
+  if (ticket.assignee_name) {
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        {locked ? <Lock className="text-muted-foreground size-3.5" aria-hidden /> : null}
+        <AssigneeAvatar name={ticket.assignee_name} isMe={ticket.assignee_id === meId} locked={locked} />
+      </span>
+    )
+  }
+  if (ticket.status === "resolved" || ticket.status === "closed") {
+    return <span className="text-muted-foreground text-xs">—</span>
   }
   return (
-    <Button
-      variant="outline"
-      size="xs"
-      className={cn("gap-1", className)}
-      disabled={!me || assign.isPending}
-      onClick={(e) => {
-        e.stopPropagation()
-        if (me) assign.mutate(me.id)
-      }}
-      onKeyDown={(e) => e.stopPropagation()}
-    >
-      {assign.isPending ? <Loader2 className="animate-spin" /> : <UserPlus />}
-      Assign to me
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span className="text-muted-foreground text-xs whitespace-nowrap" tabIndex={0}>
+          Unassigned
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-60">The first person who opens it takes it.</TooltipContent>
+    </Tooltip>
   )
 }
 
-export function AssigneeAvatar({ name, isMe }: { name: string; isMe?: boolean }) {
+export function AssigneeAvatar({ name, isMe, locked }: { name: string; isMe?: boolean; locked?: boolean }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -146,7 +159,9 @@ export function AssigneeAvatar({ name, isMe }: { name: string; isMe?: boolean })
           <UserAvatar name={name} className={cn("size-7", isMe && "ring-primary/50 ring-2")} />
         </span>
       </TooltipTrigger>
-      <TooltipContent>Assigned to {isMe ? `you (${name})` : name}</TooltipContent>
+      <TooltipContent>
+        {locked ? `${name} is working on it. Only they can open it.` : `Assigned to ${isMe ? `you (${name})` : name}`}
+      </TooltipContent>
     </Tooltip>
   )
 }

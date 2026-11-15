@@ -9,14 +9,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { CategoryBadge, EscalationBadge, PriorityBadge, StatusBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { EmptyState } from "@/components/shared/page"
-import { ticketHref, type QueueFrom } from "@/components/tickets/lib"
-import {
-  AssigneeAvatar,
-  AssignToMeButton,
-  FlagList,
-  SyntheticBadge,
-  TimeAgo,
-} from "@/components/tickets/ticket-bits"
+import { isLockedFor, ticketHref, type QueueFrom } from "@/components/tickets/lib"
+import { AssigneeCell, FlagList, SyntheticBadge, TimeAgo } from "@/components/tickets/ticket-bits"
 import { useMe } from "@/lib/hooks"
 import type { TicketListItem } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -69,21 +63,28 @@ export function QueueList({
     <div className="space-y-3">
       <ul className="bg-card divide-y overflow-hidden rounded-xl border shadow-xs">
         {tickets.map((t) => {
+          const locked = isLockedFor(t, me)
           const open = () => router.push(ticketHref(t.id, from))
           return (
             <li
               key={t.id}
-              role="link"
-              tabIndex={0}
-              aria-label={`Open ticket ${t.ref}`}
-              onClick={open}
+              role={locked ? undefined : "link"}
+              tabIndex={locked ? undefined : 0}
+              aria-label={locked ? `${t.ref}, handled by ${t.assignee_name}` : `Open ticket ${t.ref}`}
+              aria-disabled={locked || undefined}
+              onClick={locked ? undefined : open}
               onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
+                if (!locked && (e.key === "Enter" || e.key === " ")) {
                   e.preventDefault()
                   open()
                 }
               }}
-              className="group hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-ring/50 relative flex cursor-pointer flex-col gap-3 px-4 py-3.5 transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-inset md:flex-row md:items-center md:gap-5"
+              className={cn(
+                "group relative flex flex-col gap-3 px-4 py-3.5 transition-colors outline-none md:flex-row md:items-center md:gap-5",
+                locked
+                  ? "bg-muted/20 cursor-not-allowed [&>*:not(:last-child)]:opacity-60"
+                  : "hover:bg-muted/40 focus-visible:bg-muted/40 focus-visible:ring-ring/50 cursor-pointer focus-visible:ring-[3px] focus-visible:ring-inset",
+              )}
             >
               <div className="flex shrink-0 items-center justify-between gap-2 md:w-28 md:flex-col md:items-start md:justify-center md:gap-1">
                 <span className="font-mono text-xs font-medium tracking-tight">{t.ref}</span>
@@ -121,13 +122,7 @@ export function QueueList({
                   <PriorityBadge priority={t.priority} />
                 </div>
                 <div className="ml-auto flex w-28 justify-end md:ml-0">
-                  {t.assignee_name ? (
-                    <AssigneeAvatar name={t.assignee_name} isMe={t.assignee_id === me?.id} />
-                  ) : t.status === "resolved" || t.status === "closed" ? (
-                    <span className="text-muted-foreground text-xs">—</span>
-                  ) : (
-                    <AssignToMeButton ticketId={t.id} />
-                  )}
+                  <AssigneeCell ticket={t} meId={me?.id} locked={locked} />
                 </div>
               </div>
             </li>

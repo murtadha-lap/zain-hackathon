@@ -38,6 +38,7 @@ export const ROLE_TONE: Record<Role, string> = {
   agent: "border-info/30 bg-info/10 text-info",
   team_member: "border-chart-2/30 bg-chart-2/10 text-chart-2",
   customer: "border-border bg-muted text-muted-foreground",
+  ai_agent: "border-chart-4/30 bg-chart-4/10 text-chart-4",
 }
 
 const ROLE_HINT: Record<Role, string> = {
@@ -45,6 +46,7 @@ const ROLE_HINT: Record<Role, string> = {
   agent: "Reviews escalated tickets the model wasn't sure about.",
   team_member: "Works the queue of one team.",
   customer: "Wrote to the Telegram bot. Created automatically, cannot sign in.",
+  ai_agent: "Reviews the routed tickets of a batch with a model. Created automatically, cannot sign in.",
 }
 
 export function RoleBadge({ role }: { role: Role }) {
@@ -306,8 +308,8 @@ function EditUserForm({ user, isSelf, onDone }: { user: User; isSelf: boolean; o
     resolver: zodResolver(editSchema),
     defaultValues: {
       full_name: user.full_name,
-      // Telegram contacts have no edit action (users page), so the role here is always a staff role.
-      role: user.role === "customer" ? "agent" : user.role,
+      // Telegram contacts and the AI team member have no edit action (users page): the role here is a staff role.
+      role: user.role === "customer" || user.role === "ai_agent" ? "agent" : user.role,
       team_key: user.team_key ?? "",
       is_active: user.is_active,
       password: "",

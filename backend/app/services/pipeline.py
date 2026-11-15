@@ -26,6 +26,7 @@ from ..llm.factory import get_provider
 from ..logging_utils import get_logger, mask_pii
 from ..models import ModelConfig, Ticket, Triage, utcnow
 from ..schemas import TriageOutput, triage_json_schema
+from .assignment import distribute
 from .checks import run_checks
 from .confidence import compute_confidence
 from .routing import get_settings, route_for
@@ -316,8 +317,10 @@ async def triage_ticket(ticket_id: int, model_config_id: int | None = None, batc
             ticket.status = "escalated"
             ticket.team_key = None
             ticket.escalation_reason = comp.escalation_reason or "model_error"
+            ticket.assignee_id = None  # the agents' queue: the first agent who opens it takes it
         ticket.escalation_note = None
         s.add(ticket)
+        distribute(s, ticket)  # routed: straight to a member of the team (services/assignment.py)
         s.commit()
         outcome = TriageOutcome(triage.id, ticket.status, ticket.escalation_reason, comp.confidence, comp.category)
 

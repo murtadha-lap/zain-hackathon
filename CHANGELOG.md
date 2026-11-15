@@ -5,6 +5,33 @@ release, so write it for the people who deploy the app.
 
 ## [Unreleased]
 
+### Ticket assignment
+
+- **Routed tickets are handed out automatically.** A ticket the model routes to a team goes straight to
+  the member of that team with the fewest open tickets, so nobody has to press *Assign to me*. When an
+  agent routes a ticket, the team member gets it; when a team member sends one back, it is unassigned
+  again for the agents.
+- **An open ticket is locked to the person who has it.** Others in the team still see it in the queue,
+  with a lock and the holder's name, but cannot open or change it until it is finished or released.
+  *Take over* is gone. An escalated ticket without an assignee becomes yours the moment you open it.
+- **Release** hands a ticket back: a routed ticket goes to another member of the team. An admin can
+  release a ticket whose holder is away. Admins can still look at and act on every ticket.
+- **On upgrade**, routed tickets nobody holds are handed out to the team members at the next start.
+  Deactivating a member, or moving them to another team, passes their open tickets to the rest of the team.
+
+### AI team member
+
+- **A model can review a batch like a team member.** Choose a reviewer model when you start a batch,
+  or press **Review with AI** on a finished batch. For each routed ticket it reads the customer's
+  message and the draft, sends the draft as it is or corrects it, and approves
+  (`backend/app/prompts/review_v1.txt`). Escalated tickets still go to the agents.
+- **The batch counts how many drafts needed an edit**: edited out of reviewed, sent as is, the mean
+  edit size and small / medium / large edits, plus the reviewer's own token cost. The batches list has
+  an *AI edits* column and the model comparison an *AI edits* column, so models can be compared.
+- People's numbers (*Human review*) leave the AI team member's replies out.
+- Only batch test tickets are reviewed: the AI team member never answers a real customer. A ticket it
+  cannot review goes to a person in the team.
+
 ### Triage prompt
 
 - **New default system prompt, `triage_v3`** (`backend/app/prompts/triage_v3.txt`). It defines every

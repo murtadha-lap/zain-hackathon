@@ -47,6 +47,7 @@ ROUTE_ACCESS = {
     ("POST", "/api/tickets/{ticket_id}/close"): SIGNED_IN,
     ("POST", "/api/tickets/{ticket_id}/assign"): SIGNED_IN,
     ("POST", "/api/tickets/{ticket_id}/retriage"): SIGNED_IN,
+    ("POST", "/api/tickets/{ticket_id}/open"): SIGNED_IN,
     ("GET", "/api/users"): ADMIN_ONLY,
     ("POST", "/api/users"): ADMIN_ONLY,
     ("PATCH", "/api/users/{user_id}"): ADMIN_ONLY,
@@ -71,6 +72,7 @@ ROUTE_ACCESS = {
     ("GET", "/api/batches/{batch_id}"): ADMIN_ONLY,
     ("DELETE", "/api/batches/{batch_id}"): ADMIN_ONLY,
     ("GET", "/api/batches/{batch_id}/tickets"): ADMIN_ONLY,
+    ("POST", "/api/batches/{batch_id}/review"): ADMIN_ONLY,
     ("GET", "/api/export/corrections.jsonl"): ADMIN_ONLY,
     ("GET", "/api/export/tickets.csv"): ADMIN_ONLY,
 }

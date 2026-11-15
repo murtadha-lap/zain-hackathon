@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Bot,
   Check,
   CircleAlert,
   CircleDollarSign,
@@ -34,10 +35,12 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { CategoryBadge, EscalationBadge, StatusBadge } from "@/components/shared/badges"
 import { ConfidenceMeter } from "@/components/shared/confidence-meter"
 import { DataTable } from "@/components/shared/data-table"
 import { EmptyState, PageHeader } from "@/components/shared/page"
+import { AiReviewSection, isReviewActive, ReviewBatchDialog } from "@/components/admin/ai-review"
 import { EscalationReasons, EvalSection } from "@/components/admin/batch-eval"
 import { ChartCard, ChartCardSkeleton, TeamBars } from "@/components/admin/charts"
 import {
@@ -144,7 +147,18 @@ function HumanCell({ t }: { t: BatchTicket }) {
       ) : (
         <StatusBadge status={t.status} />
       )}
-      {t.approved_by ? <div className="text-muted-foreground">by {t.approved_by}</div> : null}
+      {t.approved_by_ai ? (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="text-muted-foreground inline-flex items-center gap-1" tabIndex={0}>
+              <Bot className="size-3" /> by {t.approved_by}
+            </div>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-72 whitespace-normal">{t.review_note || "No reason given"}</TooltipContent>
+        </Tooltip>
+      ) : t.approved_by ? (
+        <div className="text-muted-foreground">by {t.approved_by}</div>
+      ) : null}
       {fixed ? (
         <div className="text-muted-foreground flex items-center gap-1">
           label fixed <ArrowRight className="size-3" /> <CategoryBadge category={t.final_category} />
@@ -276,10 +290,12 @@ export default function BatchDetailPage() {
   const batchQ = useQuery({
     queryKey: qk.batch(id),
     queryFn: () => api.get<Batch>(`/batches/${id}`),
-    refetchInterval: (q) => (q.state.data && !isBatchActive(q.state.data) ? false : 2_000),
+    refetchInterval: (q) => (q.state.data && !isBatchActive(q.state.data) && !isReviewActive(q.state.data) ? false : 2_000),
   })
   const batch = batchQ.data
   const active = isBatchActive(batch)
+  const reviewing = isReviewActive(batch)
+  const busy = active || reviewing
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [source, setSource] = useSourceFilter()
 
@@ -303,19 +319,19 @@ export default function BatchDetailPage() {
     placeholderData: keepPreviousData,
     enabled: Boolean(batch),
     // keep following the queues: people keep approving batch tickets after the model run ends
-    refetchInterval: active ? 4_000 : 30_000,
+    refetchInterval: busy ? 4_000 : 30_000,
   })
 
   // When a run finishes, refresh everything that depends on its results.
-  const prevActive = useRef(active)
+  const prevActive = useRef(busy)
   useEffect(() => {
-    if (prevActive.current && batch && !active) {
+    if (prevActive.current && batch && !busy) {
       qc.invalidateQueries({ queryKey: qk.batches })
       qc.invalidateQueries({ queryKey: qk.overview })
       qc.invalidateQueries({ queryKey: qk.batch(id) })
     }
-    prevActive.current = active
-  }, [active, batch, id, qc])
+    prevActive.current = busy
+  }, [busy, batch, id, qc])
 
   if (batchQ.isLoading) return <DetailSkeleton />
 
@@ -384,11 +400,12 @@ export default function BatchDetailPage() {
               >
                 <ExternalLink className="size-4" /> Open in tickets
               </Button>
+              <ReviewBatchDialog batch={batch} />
               <Button
                 variant="outline"
                 className="text-destructive hover:text-destructive"
-                disabled={active}
-                title={active ? "Wait for the run to finish before deleting" : undefined}
+                disabled={busy}
+                title={busy ? "Wait for the run to finish before deleting" : undefined}
                 onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 className="size-4" /> Delete
@@ -484,7 +501,8 @@ export default function BatchDetailPage() {
               Human review
             </h2>
             <p className="text-muted-foreground text-sm">
-              How much agents and team members changed this model&apos;s work while finishing the batch in the queues.
+              How much agents and team members changed this model&apos;s work while finishing the batch in the queues. Replies the
+              AI team member approved are counted below, not here.
             </p>
           </div>
           <span className="text-muted-foreground text-sm tabular-nums">
@@ -525,6 +543,8 @@ export default function BatchDetailPage() {
           />
         </div>
       </section>
+
+      <AiReviewSection batch={batch} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <ChartCard title="Routed per team" description="Team queues the tickets that passed every check went to">

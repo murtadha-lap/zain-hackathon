@@ -4,13 +4,14 @@ from sqlmodel import Session, delete, select, update
 from ..db import get_session
 from ..deps import require_admin, require_staff
 from ..models import Batch, Decision, Message, ModelConfig, Ticket, Triage, User, utcnow
-from ..schemas import BatchCreate, BatchEstimateOut, BatchName, BatchOut, BatchTicketOut, OkResponse, Page
+from ..schemas import BatchCreate, BatchEstimateOut, BatchName, BatchOut, BatchReviewIn, BatchTicketOut, OkResponse, Page
 from ..serializers import batch_out, batch_ticket_out
+from ..services import ai_review
 from ..services import batches as batch_service
 from ..services.dataset import DatasetError, load_test_split
 from ..services.pipeline import PipelineError, resolve_model
 from ..services.pricing import cost_usd, prices_for_row
-from ..services.review_stats import DONE_STATUSES, human_stats, in_batch
+from ..services.review_stats import DONE_STATUSES, ai_review_stats, human_stats, in_batch
 from ..services.routing import route_for
 
 router = APIRouter(prefix="/api/batches", tags=["batches"])
@@ -34,7 +35,17 @@ def _tickets(session: Session, batch_id: int) -> list[Ticket]:
 
 
 def _out(session: Session, b: Batch, providers: dict[int, str]) -> dict:
-    return batch_out(b, providers.get(b.model_config_id), human_stats(session, _tickets(session, b.id)))
+    tickets = _tickets(session, b.id)
+    return batch_out(b, providers.get(b.model_config_id), human_stats(session, tickets), ai_review_stats(session, tickets))
+
+
+def _reviewer(session: Session, model_config_id: int) -> ModelConfig:
+    """The model the AI team member works with. Any enabled model; it only ever sees test tickets."""
+    model = _model_for_batch(session, model_config_id)
+    problem = batch_service.model_problem(model)
+    if problem:
+        raise HTTPException(400, problem)
+    return model
 
 
 def _model_for_batch(session: Session, model_config_id: int) -> ModelConfig:
@@ -82,6 +93,8 @@ def delete_batch(batch_id: int, session: Session = Depends(get_session), _=Depen
     b = _get(session, batch_id)
     if b.status in ("queued", "running"):
         raise HTTPException(409, "The batch is still running. Wait for it to finish, then delete it.")
+    if b.review_status in ai_review.ACTIVE:
+        raise HTTPException(409, "The AI team member is still reviewing this batch. Wait for it to finish, then delete it.")
     ids = list(session.exec(select(Ticket.id).where(in_batch(batch_id))).all())
     if ids:
         for table in (Message, Decision, Triage):
@@ -102,6 +115,7 @@ def create_batch(body: BatchCreate, background: BackgroundTasks, session: Sessio
     problem = batch_service.model_problem(model)
     if problem:
         raise HTTPException(400, problem)
+    reviewer = _reviewer(session, body.reviewer_model_config_id) if body.reviewer_model_config_id else None
     rows = _test_rows()
     est = batch_service.estimate(session, model, rows)
     b = Batch(
@@ -111,6 +125,8 @@ def create_batch(body: BatchCreate, background: BackgroundTasks, session: Sessio
     )
     session.add(b)
     session.flush()
+    if reviewer is not None:  # the pipeline routes the batch's tickets to the AI team member as they come in
+        ai_review.start_review(session, b, reviewer)
     now = utcnow()
     tickets = [
         # created_at keeps the row's own time: relative dates in the text ("yesterday") resolve against it
@@ -125,7 +141,29 @@ def create_batch(body: BatchCreate, background: BackgroundTasks, session: Sessio
     session.commit()
     session.refresh(b)
     background.add_task(batch_service.run_batch, b.id)
-    return batch_out(b, model.provider, human_stats(session, tickets))
+    return batch_out(b, model.provider, human_stats(session, tickets), ai_review_stats(session, tickets))
+
+
+@router.post("/{batch_id}/review", response_model=BatchOut)
+def review_batch(batch_id: int, body: BatchReviewIn, background: BackgroundTasks, session: Session = Depends(get_session),
+                 _=Depends(require_admin)):
+    """Let the AI team member work the batch's open routed tickets: it takes them from the team members,
+    sends each draft as it is or edits it, and approves. The batch then shows how many drafts needed an edit."""
+    b = _get(session, batch_id)
+    if b.status in ("queued", "running"):
+        raise HTTPException(409, "The batch is still running. Choose the AI team member when you start a batch, "
+                                 "or wait for it to finish.")
+    if b.review_status in ai_review.ACTIVE:
+        raise HTTPException(409, "The AI team member is already reviewing this batch.")
+    reviewer = _reviewer(session, body.model_config_id)
+    taken = ai_review.start_review(session, b, reviewer)
+    if not taken:
+        session.rollback()
+        raise HTTPException(400, "The batch has no open routed tickets to review.")
+    session.commit()
+    session.refresh(b)
+    background.add_task(ai_review.run_review, b.id)
+    return _out(session, b, _providers(session))
 
 
 @router.get("/{batch_id}/tickets", response_model=Page[BatchTicketOut])

@@ -149,15 +149,17 @@ def test_every_endpoint_answers(client, login, tmp_path, monkeypatch):
     call(agent, "PATCH", "/api/tickets/{ticket_id}/labels", expect=422, path=escalated, json={"category": "not_a_category"})
     assigned = call(agent, "POST", "/api/tickets/{ticket_id}/assign", path=escalated, json={"user_id": me["agent"]["id"]}).json()
     assert assigned["assignee_id"] == me["agent"]["id"]
-    assert call(agent, "POST", "/api/tickets/{ticket_id}/route", path=escalated, json={"note": "to transfers"}).json()["status"] == "routed"
     call(agent, "POST", "/api/tickets/{ticket_id}/route", expect=400, path=escalated, json={"team_key": "no_such_team"})
+    assert call(agent, "POST", "/api/tickets/{ticket_id}/route", path=escalated, json={"note": "to transfers"}).json()["status"] == "routed"
+    call(agent, "POST", "/api/tickets/{ticket_id}/open", expect=423, path=escalated)  # the team member holds it now
     assert call(team, "POST", "/api/tickets/{ticket_id}/escalate", path=escalated, json={"note": "needs an agent"}).json()["status"] == "escalated"
     assert len(call(agent, "POST", "/api/tickets/{ticket_id}/retriage", path=escalated, json={}).json()["triage_history"]) == 2
     call(agent, "POST", "/api/tickets/{ticket_id}/retriage", expect=400, path=escalated, json={"model_config_id": 99999})
     approved = call(team, "POST", "/api/tickets/{ticket_id}/approve", path=routed, json={"draft_md": "تم حل المشكلة"}).json()
     assert approved["status"] == "resolved" and approved["messages"][-1]["author_type"] == "staff"
     call(team, "POST", "/api/tickets/{ticket_id}/approve", expect=400, path=second, json={"draft_md": "   "})
-    assert call(agent, "POST", "/api/tickets/{ticket_id}/close", path=second, json={"note": "duplicate"}).json()["status"] == "closed"
+    call(agent, "POST", "/api/tickets/{ticket_id}/close", expect=423, path=second, json={"note": "duplicate"})
+    assert call(team, "POST", "/api/tickets/{ticket_id}/close", path=second, json={"note": "duplicate"}).json()["status"] == "closed"
     assert call(agent, "POST", "/api/tickets/{ticket_id}/close", path=escalated).json()["status"] == "closed"  # no body
 
     # two tickets wait for a model, like the seeded example tickets
@@ -187,6 +189,7 @@ def test_every_endpoint_answers(client, login, tmp_path, monkeypatch):
     for flt in ("all", "wrong", "escalated", "failed", "edited", "open"):
         call(admin, "GET", "/api/batches/{batch_id}/tickets", path=bid, params={"filter": flt})
     call(admin, "GET", "/api/batches/{batch_id}/tickets", expect=400, path=bid, params={"filter": "nonsense"})
+    call(admin, "POST", "/api/batches/{batch_id}/review", expect=400, path=bid, json={"model_config_id": 99999})
     assert call(admin, "GET", "/api/tickets", params={"batch_id": batch["id"]}).json()["total"] == 3
 
     # ---- dashboards

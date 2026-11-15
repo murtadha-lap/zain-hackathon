@@ -23,7 +23,8 @@ from ..schemas import (
     TriageWaitingOut,
 )
 from ..serializers import fields_out, ticket_detail, ticket_list_items
-from ..services.pipeline import PipelineError, as_utc, triage_ticket, triage_waiting
+from ..services.assignment import claim, distribute, held_by_other, holder_name, is_open
+from ..services.pipeline import PipelineError, as_utc, ticket_ref, triage_ticket, triage_waiting
 from ..services.review_stats import edit_ratio, in_batch
 from ..services.routing import route_for
 from ..services.telegram import send_ticket_reply
@@ -60,10 +61,31 @@ def can_view(user: User, t: Ticket) -> bool:
     return True
 
 
+def _locked(session: Session, t: Ticket) -> HTTPException:
+    return HTTPException(423, f"{ticket_ref(t.id)} is being handled by {holder_name(session, t)}")
+
+
 def load_ticket(session: Session, ticket_id: int, user: User) -> Ticket:
+    """A ticket the user may look at. An open ticket that someone else holds is locked (423) for agents and
+    team members; admins can always look."""
     t = session.get(Ticket, ticket_id)
     if t is None or not can_view(user, t):
         raise HTTPException(404, "Ticket not found")
+    if user.role != "admin" and held_by_other(t, user):
+        raise _locked(session, t)
+    return t
+
+
+def take_ticket(session: Session, ticket_id: int, user: User) -> Ticket:
+    """A ticket the user is about to change. Agents and team members cannot change an open ticket someone else
+    holds, and an unassigned open ticket becomes theirs when they act on it. Admins supervise: they are never
+    assignees and are not locked out (e.g. to re-triage a ticket with another model)."""
+    t = load_ticket(session, ticket_id, user)
+    if user.role != "admin" and is_open(t) and t.assignee_id is None:
+        if not claim(session, t, user):
+            raise _locked(session, t)
+        add_decision(session, t, user, "assign", {"assignee_id": None},
+                     {"assignee_id": user.id, "assignee_name": user.full_name}, note="Opened the ticket")
     return t
 
 
@@ -182,11 +204,23 @@ def get_ticket(ticket_id: int, session: Session = Depends(get_session), user: Us
     return ticket_detail(session, load_ticket(session, ticket_id, user), user)
 
 
+@router.post("/{ticket_id}/open", response_model=TicketDetail)
+def open_ticket(ticket_id: int, session: Session = Depends(get_session), user: User = Depends(require_staff)):
+    """The ticket page calls this when someone opens a ticket: an unassigned open ticket becomes theirs, and
+    from then on nobody else can open it. Admins only look; finished tickets stay as they are."""
+    if user.role == "admin":
+        return ticket_detail(session, load_ticket(session, ticket_id, user), user)
+    before = session.get(Ticket, ticket_id)
+    was = before.assignee_id if before else None
+    t = take_ticket(session, ticket_id, user)
+    return _touch_and_detail(session, t, user) if t.assignee_id != was else ticket_detail(session, t, user)
+
+
 # --------------------------------------------------------------------------- staff actions
 
 @router.put("/{ticket_id}/draft", response_model=TicketDetail)
 def save_draft(ticket_id: int, body: DraftIn, session: Session = Depends(get_session), user: User = Depends(require_staff)):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     t.draft_md = body.draft_md
     since = utcnow() - timedelta(minutes=1)
     recent = session.exec(
@@ -201,7 +235,7 @@ def save_draft(ticket_id: int, body: DraftIn, session: Session = Depends(get_ses
 @router.patch("/{ticket_id}/labels", response_model=TicketDetail)
 def relabel(ticket_id: int, body: LabelsIn, session: Session = Depends(get_session),
             user: User = Depends(require_roles("agent", "admin", "team_member"))):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     sent = body.model_fields_set
     if user.role == "team_member" and "category" in sent and body.category and body.category.value != t.category:
         raise HTTPException(403, "Team members cannot change the category")
@@ -214,6 +248,7 @@ def relabel(ticket_id: int, body: LabelsIn, session: Session = Depends(get_sessi
             if new_team and new_team != t.team_key:
                 before["team_key"], after["team_key"] = t.team_key, new_team
                 t.team_key = new_team
+                distribute(session, t)
     if "secondary_category" in sent:
         new_sec = body.secondary_category.value if body.secondary_category else None
         if new_sec != t.secondary_category:
@@ -239,7 +274,7 @@ def relabel(ticket_id: int, body: LabelsIn, session: Session = Depends(get_sessi
 @router.post("/{ticket_id}/route", response_model=TicketDetail)
 def route_ticket(ticket_id: int, body: RouteIn, session: Session = Depends(get_session),
                  user: User = Depends(require_roles("agent", "admin"))):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     team_key = body.team_key
     default_team, default_prio = route_for(session, t.category)
     if not team_key:
@@ -253,13 +288,14 @@ def route_ticket(ticket_id: int, body: RouteIn, session: Session = Depends(get_s
     if not t.priority and default_prio:
         t.priority = default_prio
     add_decision(session, t, user, "route", before, {"status": "routed", "team_key": team_key}, note=body.note)
+    distribute(session, t)  # the team gets it now; the agent is no longer the assignee
     return _touch_and_detail(session, t, user)
 
 
 @router.post("/{ticket_id}/approve", response_model=TicketDetail)
 def approve(ticket_id: int, body: ApproveIn, background: BackgroundTasks, session: Session = Depends(get_session),
             user: User = Depends(require_roles("agent", "admin", "team_member"))):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     if t.status in ("new", "processing"):
         raise HTTPException(400, f"Ticket is '{t.status}'; wait for triage before approving")
     draft = (body.draft_md or "").strip()
@@ -283,9 +319,10 @@ def approve(ticket_id: int, body: ApproveIn, background: BackgroundTasks, sessio
 @router.post("/{ticket_id}/escalate", response_model=TicketDetail)
 def escalate(ticket_id: int, body: EscalateIn, session: Session = Depends(get_session),
              user: User = Depends(require_roles("team_member", "admin"))):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     before = {"status": t.status, "escalation_reason": t.escalation_reason}
     t.status, t.escalation_reason, t.escalation_note = "escalated", "manual", body.note
+    t.assignee_id = None  # back in the agents' queue: the first agent who opens it takes it
     add_decision(session, t, user, "escalate", before, {"status": "escalated", "escalation_reason": "manual"}, note=body.note)
     return _touch_and_detail(session, t, user)
 
@@ -293,7 +330,7 @@ def escalate(ticket_id: int, body: EscalateIn, session: Session = Depends(get_se
 @router.post("/{ticket_id}/close", response_model=TicketDetail)
 def close(ticket_id: int, body: CloseIn | None = None, session: Session = Depends(get_session),
           user: User = Depends(require_staff)):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     before = {"status": t.status}
     t.status = "closed"
     add_decision(session, t, user, "close", before, {"status": "closed"}, note=body.note if body else "")
@@ -302,35 +339,46 @@ def close(ticket_id: int, body: CloseIn | None = None, session: Session = Depend
 
 @router.post("/{ticket_id}/assign", response_model=TicketDetail)
 def assign(ticket_id: int, body: AssignIn, session: Session = Depends(get_session),
-           user: User = Depends(require_roles("agent", "team_member"))):
-    # Admins only watch the flow: they never change assignments and are never assignees.
-    t = load_ticket(session, ticket_id, user)
+           user: User = Depends(require_staff)):
+    """Take an unassigned ticket (user_id = yourself) or release your own (user_id = null). Nobody takes over a
+    ticket someone else holds. Admins are never assignees; they may only release a ticket, e.g. when its holder
+    is away. A released routed ticket goes to another member of the team."""
     target = body.user_id
+    if target is not None and (user.role == "admin" or target != user.id):
+        raise HTTPException(403, "You may only assign tickets to yourself")
+    t = session.get(Ticket, ticket_id)
+    if t is None or not can_view(user, t):
+        raise HTTPException(404, "Ticket not found")
     if target is not None:
-        if target != user.id:
-            raise HTTPException(403, "You may only assign tickets to yourself")
-    elif t.assignee_id not in (None, user.id):
-        raise HTTPException(403, "You may only unassign yourself")
-    before = {"assignee_id": t.assignee_id}
-    t.assignee_id = target
-    add_decision(session, t, user, "assign", before, {"assignee_id": target})
+        t = take_ticket(session, ticket_id, user)
+        return _touch_and_detail(session, t, user)
+    if user.role != "admin" and held_by_other(t, user):
+        raise _locked(session, t)
+    holder = t.assignee_id
+    if holder is None:
+        return ticket_detail(session, t, user)
+    t.assignee_id = None
+    add_decision(session, t, user, "assign", {"assignee_id": holder}, {"assignee_id": None}, note="Released")
+    distribute(session, t, exclude={holder}, note="Released and passed on to the team")
     return _touch_and_detail(session, t, user)
 
 
 @router.post("/{ticket_id}/retriage", response_model=TicketDetail)
 async def retriage(ticket_id: int, body: RetriageIn | None = None, session: Session = Depends(get_session),
                    user: User = Depends(require_roles("agent", "admin"))):
-    t = load_ticket(session, ticket_id, user)
+    t = take_ticket(session, ticket_id, user)
     if t.status == "processing":
         raise HTTPException(409, "Ticket is already being processed")
     before = {"status": t.status, "category": t.category, "team_key": t.team_key, "confidence": t.confidence}
-    session.rollback()  # no open write transaction while the pipeline writes (SQLite)
+    session.commit()  # keep the claim, and no open write transaction while the pipeline writes (SQLite)
     try:
         await triage_ticket(ticket_id, body.model_config_id if body else None)
     except PipelineError as e:
         raise HTTPException(400, str(e)) from e
     session.expire_all()
     t = session.get(Ticket, ticket_id)
+    if t.status == "escalated" and user.role != "admin":
+        t.assignee_id = user.id  # escalated again: the agent who asked keeps working on it
     after = {"status": t.status, "category": t.category, "team_key": t.team_key, "confidence": t.confidence}
     add_decision(session, t, user, "retriage", before, after)
     session.commit()

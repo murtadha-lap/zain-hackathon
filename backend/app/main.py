@@ -14,7 +14,9 @@ from .logging_utils import get_logger, setup_logging
 from .middleware import ApiGuardMiddleware
 from .models import Batch, Ticket
 from .routers import auth, batches, export, health, meta, models, routing, settings, stats, teams, telegram, tickets, users
+from .services import ai_review
 from .services import batches as batch_service
+from .services.assignment import distribute_unassigned
 from .services.telegram import poller as telegram_poller
 
 
@@ -29,6 +31,8 @@ def _startup() -> list[int]:
         for t in s.exec(select(Ticket).where(Ticket.status == "processing")).all():
             t.status = "new"
             s.add(t)
+        s.commit()
+        distribute_unassigned(s)  # routed tickets nobody holds (older data, or a team that had no members)
         s.commit()
         return list(s.exec(select(Batch.id).where(Batch.status.in_(("queued", "running"))).order_by(Batch.id)).all())
 
@@ -61,7 +65,11 @@ async def lifespan(app: FastAPI):
     log.info("backend started (env=%s, db=%s)", cfg.app_env, cfg.database_label)
     telegram_poller.start()  # idles unless a bot token is saved and the bot is on
     # a batch that was running when the server stopped continues with the tickets it has not answered yet
-    resume = asyncio.create_task(batch_service.resume_interrupted(interrupted), name="resume-batches")
+    async def resume_all() -> None:
+        await batch_service.resume_interrupted(interrupted)  # a batch that continues runs its AI review after it
+        await ai_review.resume_reviews()  # the AI reviews still pending (also of a batch that could not continue)
+
+    resume = asyncio.create_task(resume_all(), name="resume-batches")
     yield
     resume.cancel()  # stopped again mid-batch: it stays 'running' and continues at the next start
     with suppress(asyncio.CancelledError):

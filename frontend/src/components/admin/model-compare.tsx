@@ -24,6 +24,7 @@ export function ModelCompareTable({ rows, minReplies = 5 }: { rows: ModelCompare
     return <p className="text-muted-foreground py-6 text-center text-sm">No triaged tickets in this view yet.</p>
   }
   const best = bestModel(rows, minReplies)
+  const withAi = rows.some((r) => r.ai_reviewed > 0)
   return (
     <div className="-mx-6 overflow-x-auto">
       <Table>
@@ -41,7 +42,17 @@ export function ModelCompareTable({ rows, minReplies = 5 }: { rows: ModelCompare
               </span>
             </TableHead>
             <TableHead className="text-right">Sent as is</TableHead>
-            <TableHead className="pr-6 text-right">Label fixes</TableHead>
+            <TableHead className={cn("text-right", !withAi && "pr-6")}>Label fixes</TableHead>
+            {withAi ? (
+              <TableHead className="pr-6 text-right">
+                <span className="inline-flex items-center gap-1">
+                  AI edits
+                  <InfoTip label="About AI edits">
+                    Drafts the AI team member had to edit before approving, out of the ones it reviewed, and the mean edit size.
+                  </InfoTip>
+                </span>
+              </TableHead>
+            ) : null}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -65,7 +76,21 @@ export function ModelCompareTable({ rows, minReplies = 5 }: { rows: ModelCompare
               <TableCell className="text-right tabular-nums">{r.replies.toLocaleString()}</TableCell>
               <TableCell className="text-right font-medium tabular-nums">{percent(r.avg_edit_ratio, 1)}</TableCell>
               <TableCell className="text-right tabular-nums">{percent(r.unedited_rate)}</TableCell>
-              <TableCell className="pr-6 text-right tabular-nums">{percent(r.relabel_rate)}</TableCell>
+              <TableCell className={cn("text-right tabular-nums", !withAi && "pr-6")}>{percent(r.relabel_rate)}</TableCell>
+              {withAi ? (
+                <TableCell className="pr-6 text-right tabular-nums">
+                  {r.ai_reviewed ? (
+                    <>
+                      <div className="font-medium">
+                        {r.ai_edited.toLocaleString()} / {r.ai_reviewed.toLocaleString()} · {percent(r.ai_edit_rate)}
+                      </div>
+                      <div className="text-muted-foreground text-xs">avg {percent(r.ai_avg_edit_ratio, 1)}</div>
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </TableCell>
+              ) : null}
             </TableRow>
           ))}
         </TableBody>

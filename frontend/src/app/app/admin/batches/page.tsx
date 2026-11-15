@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { DataTable } from "@/components/shared/data-table"
 import { PageHeader } from "@/components/shared/page"
+import { AiReviewCell } from "@/components/admin/ai-review"
 import { NewBatchDialog } from "@/components/admin/batch-dialogs"
 import { BatchProgress, BatchStatusBadge, DatasetBadge, isBatchActive, QueryError } from "@/components/admin/common"
 import { ChartCard } from "@/components/admin/charts"
@@ -106,6 +107,7 @@ const columns: ColumnDef<Batch, unknown>[] = [
       )
     },
   },
+  { id: "ai_review", header: "AI edits", cell: ({ row }) => <AiReviewCell batch={row.original} /> },
   {
     id: "cost",
     header: "Cost",

@@ -6,6 +6,9 @@
 
 Every approve and relabel decision stores the name of the model whose triage was current at that moment,
 so the numbers stay with the model that wrote the draft even after a later re-triage.
+
+Replies the AI team member approved (services/ai_review.py, user_role ai_agent) are counted apart: people's
+numbers leave them out, and ai_review_stats reports how many drafts the AI team member had to edit.
 """
 from __future__ import annotations
 
@@ -19,6 +22,9 @@ from ..models import Decision, Ticket, Triage
 from .pipeline import as_utc
 
 DONE_STATUSES = ("resolved", "closed")
+AI_ROLE = "ai_agent"
+# Edit size buckets for the AI team member's edits: a word or two / part of the reply / most of it rewritten.
+SMALL_EDIT, LARGE_EDIT = 0.15, 0.5
 
 
 def in_batch(batch_id: int):
@@ -53,21 +59,28 @@ def handle_seconds(t: Ticket) -> float | None:
     return span if span >= 0 else None
 
 
-def _decisions(session: Session, ids: list[int]) -> tuple[dict[int, Decision], set[int]]:
-    """Latest approve decision per ticket, and the tickets whose labels a person changed."""
+def _decisions(session: Session, ids: list[int]) -> tuple[dict[int, Decision], set[int], dict[int, Decision]]:
+    """Latest approve per ticket by a person, the tickets whose labels a person changed, and the latest approve
+    per ticket by the AI team member."""
     last_approve: dict[int, Decision] = {}
     relabeled: set[int] = set()
+    ai_approve: dict[int, Decision] = {}
     if not ids:
-        return last_approve, relabeled
+        return last_approve, relabeled, ai_approve
     rows = session.exec(
         select(Decision).where(Decision.ticket_id.in_(ids), Decision.action.in_(["approve", "relabel"])).order_by(Decision.id)
     ).all()
     for d in rows:
         if d.action == "approve":
-            last_approve[d.ticket_id] = d
+            if d.user_role == AI_ROLE:
+                ai_approve[d.ticket_id] = d
+                last_approve.pop(d.ticket_id, None)
+            else:
+                last_approve[d.ticket_id] = d
+                ai_approve.pop(d.ticket_id, None)
         elif d.after:  # a relabel with only a note changes nothing
             relabeled.add(d.ticket_id)
-    return last_approve, relabeled
+    return last_approve, relabeled, ai_approve
 
 
 def _unedited(d: Decision) -> bool:
@@ -86,11 +99,12 @@ def _summary(approves: list[Decision], relabeled_n: int) -> dict:
 
 
 def human_stats(session: Session, tickets: list[Ticket]) -> dict:
-    """Review progress and edit numbers for a set of tickets (a batch, live data, everything)."""
+    """Review progress and edit numbers for a set of tickets (a batch, live data, everything). Handled counts
+    every finished ticket; the edit numbers and handling time are people's only."""
     ids = [t.id for t in tickets]
-    last_approve, relabeled = _decisions(session, ids)
+    last_approve, relabeled, ai_approve = _decisions(session, ids)
     handled = sum(1 for t in tickets if t.status in DONE_STATUSES)
-    times = [d for t in tickets if (d := handle_seconds(t)) is not None]
+    times = [d for t in tickets if t.id not in ai_approve and (d := handle_seconds(t)) is not None]
     return {
         "tickets": len(tickets),
         "handled": handled,
@@ -106,9 +120,10 @@ def model_comparison(session: Session, tickets: list[Ticket]) -> list[dict]:
     latest_ids = [t.latest_triage_id for t in tickets if t.latest_triage_id]
     latest = {tr.id: tr for tr in session.exec(select(Triage).where(Triage.id.in_(latest_ids))).all()} if latest_ids else {}
     by_ticket = {t.id: t for t in tickets}
-    last_approve, relabeled = _decisions(session, ids)
+    last_approve, relabeled, ai_approve = _decisions(session, ids)
 
-    rows: dict[str, dict] = defaultdict(lambda: {"tickets": 0, "escalated": 0, "confs": [], "approves": [], "relabeled": 0})
+    rows: dict[str, dict] = defaultdict(
+        lambda: {"tickets": 0, "escalated": 0, "confs": [], "approves": [], "relabeled": 0, "ai": []})
     for t in tickets:
         tr = latest.get(t.latest_triage_id)
         if tr is None:
@@ -118,14 +133,18 @@ def model_comparison(session: Session, tickets: list[Ticket]) -> list[dict]:
         r["escalated"] += tr.decision == "escalated"
         if tr.confidence is not None:
             r["confs"].append(tr.confidence)
+    def credited(tid: int, d: Decision) -> str:
+        if d.model_name:
+            return d.model_name
+        tr = latest.get(by_ticket[tid].latest_triage_id)  # decisions made before the model was recorded
+        return tr.model_name if tr else "unknown"
+
     for tid, d in last_approve.items():
-        name = d.model_name
-        if not name:  # decisions made before the model was recorded: use the ticket's current triage
-            tr = latest.get(by_ticket[tid].latest_triage_id)
-            name = tr.model_name if tr else "unknown"
-        r = rows[name]
+        r = rows[credited(tid, d)]
         r["approves"].append(d)
         r["relabeled"] += tid in relabeled
+    for tid, d in ai_approve.items():
+        rows[credited(tid, d)]["ai"].append(d)
 
     out = []
     for name, r in rows.items():
@@ -135,6 +154,30 @@ def model_comparison(session: Session, tickets: list[Ticket]) -> list[dict]:
             "escalation_rate": round(r["escalated"] / r["tickets"], 4) if r["tickets"] else None,
             "avg_confidence": round(statistics.fmean(r["confs"]), 4) if r["confs"] else None,
             **_summary(r["approves"], r["relabeled"]),
+            **{f"ai_{k}": v for k, v in _ai_summary(r["ai"]).items() if k in ("reviewed", "edited", "edit_rate", "avg_edit_ratio")},
         })
     # least editing first; models nobody has reviewed yet go last
     return sorted(out, key=lambda x: (x["avg_edit_ratio"] is None, x["avg_edit_ratio"] or 0, -x["replies"]))
+
+
+def _ai_summary(approves: list[Decision]) -> dict:
+    n = len(approves)
+    ratios = [d.edit_ratio or 0.0 for d in approves]
+    edited = [r for r in ratios if r > 0]
+    return {
+        "reviewed": n,
+        "sent_as_is": n - len(edited),
+        "edited": len(edited),
+        "edit_rate": round(len(edited) / n, 4) if n else None,
+        "avg_edit_ratio": round(statistics.fmean(ratios), 4) if ratios else None,
+        "avg_edit_ratio_edited": round(statistics.fmean(edited), 4) if edited else None,
+        "small_edits": sum(1 for r in edited if r < SMALL_EDIT),
+        "medium_edits": sum(1 for r in edited if SMALL_EDIT <= r < LARGE_EDIT),
+        "large_edits": sum(1 for r in edited if r >= LARGE_EDIT),
+    }
+
+
+def ai_review_stats(session: Session, tickets: list[Ticket]) -> dict:
+    """How many drafts the AI team member sent as they were and how many it had to edit (and how much)."""
+    _, _, ai_approve = _decisions(session, [t.id for t in tickets])
+    return _ai_summary(list(ai_approve.values()))

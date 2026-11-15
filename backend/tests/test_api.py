@@ -138,22 +138,31 @@ def test_escalated_ticket_agent_flow(client, login):
     assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": 1}).status_code == 403
     me_id = agent.get("/api/auth/me").json()["id"]
     assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": me_id}).json()["assignee_id"] == me_id
-    # Admins only watch: they cannot assign (themselves or others) or unassign.
+    # Admins are never assignees: they cannot assign themselves or others.
     admin = login(*ADMIN)
     admin_id = admin.get("/api/auth/me").json()["id"]
     assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": admin_id}).status_code == 403
     assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": me_id}).status_code == 403
-    assert admin.post(f"/api/tickets/{tid}/assign", json={"user_id": None}).status_code == 403
     assert agent.post(f"/api/tickets/{tid}/assign", json={"user_id": admin_id}).status_code == 403
+    # the ticket is the agent's now: another agent can neither open nor take it
+    agent2 = login("agent2@zain.local", "Agent123!")
+    assert agent2.get(f"/api/tickets/{tid}").status_code == 423
+    assert agent2.post(f"/api/tickets/{tid}/open").status_code == 423
+    assert agent2.post(f"/api/tickets/{tid}/assign", json={"user_id": agent2.get("/api/auth/me").json()["id"]}).status_code == 423
+    assert admin.get(f"/api/tickets/{tid}").status_code == 200  # admins can always look
     d = agent.patch(f"/api/tickets/{tid}/labels", json={"secondary_category": None, "note": "split later"}).json()
     assert d["secondary_category"] is None and d["decisions"][0]["action"] == "relabel"
     d = agent.post(f"/api/tickets/{tid}/route", json={"note": "transfer first"}).json()
     assert d["status"] == "routed" and d["team_key"] == "transfers"
+    # routed: given to the team member straight away, and out of the agent's hands
+    assert d["assignee_name"] == "Transfers member"
+    assert agent.get(f"/api/tickets/{tid}").status_code == 423
     assert team.get(f"/api/tickets/{tid}").status_code == 200
     d = team.post(f"/api/tickets/{tid}/escalate", json={"note": "needs agent"}).json()
-    assert d["status"] == "escalated" and d["escalation_reason"] == "manual"
+    assert d["status"] == "escalated" and d["escalation_reason"] == "manual" and d["assignee_id"] is None
     d = agent.post(f"/api/tickets/{tid}/retriage", json={}).json()
     assert len(d["triage_history"]) == 2 and d["decisions"][0]["action"] == "retriage"
+    assert d["status"] == "escalated" and d["assignee_id"] == me_id  # the agent who acted took it again
     assert agent.post(f"/api/tickets/{tid}/approve", json={"draft_md": "  "}).status_code == 400
     d = agent.post(f"/api/tickets/{tid}/close", json={"note": "dup"}).json()
     assert d["status"] == "closed"
@@ -197,14 +206,14 @@ def test_admin_crud_and_model_test(client, login):
         assert admin.delete(f"/api/models/{m['id']}").json() == {"ok": True}
 
     s = admin.put("/api/settings", json={"confidence_threshold": 0.7}).json()
-    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v3"
+    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v4"
     # the system prompt lives in settings (not a file); the version is just a label recorded on each triage
     assert "{created_at}" in s["system_prompt"]
     assert admin.put("/api/settings", json={"system_prompt": "  "}).status_code == 422
     assert admin.put("/api/settings", json={"system_prompt": "no date placeholder"}).status_code == 422
     new_prompt = s["system_prompt"] + " Be brief."
-    s = admin.put("/api/settings", json={"system_prompt": new_prompt, "prompt_version": "triage_v4"}).json()
-    assert s["system_prompt"] == new_prompt and s["prompt_version"] == "triage_v4"
+    s = admin.put("/api/settings", json={"system_prompt": new_prompt, "prompt_version": "triage_v5"}).json()
+    assert s["system_prompt"] == new_prompt and s["prompt_version"] == "triage_v5"
 
     teams = admin.get("/api/teams").json()
     assert len(teams) == 7 and next(t for t in teams if t["key"] == "transfers")["member_count"] == 1
@@ -275,8 +284,12 @@ def test_batch_tickets_go_to_the_real_queues_and_filter_apart(client, login, tmp
     routed = admin.get("/api/tickets", params={"status": "routed", "batch_id": bid, "page_size": 2}).json()["items"]
     assert len(routed) == 2
     first, second = (admin.get(f"/api/tickets/{t['id']}").json() for t in routed)
-    agent.post(f"/api/tickets/{first['id']}/approve", json={"draft_md": first["ai_draft"]})
-    d = agent.post(f"/api/tickets/{second['id']}/approve", json={"draft_md": second["ai_draft"] + " وشكراً لصبرك."}).json()
+    # every routed ticket already belongs to a member of its team; the agent cannot touch it
+    assert first["assignee_name"] and agent.post(f"/api/tickets/{first['id']}/approve", json={"draft_md": "x"}).status_code == 423
+    member = {t["team_key"]: login(f"{t['team_key']}@zain.local", "Team123!") for t in (first, second)}
+    member[first["team_key"]].post(f"/api/tickets/{first['id']}/approve", json={"draft_md": first["ai_draft"]})
+    d = member[second["team_key"]].post(f"/api/tickets/{second['id']}/approve",
+                                        json={"draft_md": second["ai_draft"] + " وشكراً لصبرك."}).json()
     approve = next(x for x in d["decisions"] if x["action"] == "approve")
     assert 0 < approve["edit_ratio"] < 1 and approve["model_name"] == lora["name"]
 
@@ -285,7 +298,7 @@ def test_batch_tickets_go_to_the_real_queues_and_filter_apart(client, login, tmp
     assert h["replies"] == 2 and h["handled"] == 2 and h["open"] == 10 and h["unedited_rate"] == 0.5
     assert 0 < h["avg_edit_ratio"] < 0.5 and h["median_handle_s"] is not None
     rows = admin.get(f"/api/batches/{bid}/tickets", params={"filter": "edited"}).json()
-    assert rows["total"] == 1 and rows["items"][0]["approved_by"] == "Sara Agent" and rows["items"][0]["gold_category"]
+    assert rows["total"] == 1 and rows["items"][0]["approved_by"] == second["assignee_name"] and rows["items"][0]["gold_category"]
     assert admin.get(f"/api/batches/{bid}/tickets", params={"filter": "open"}).json()["total"] == 10
     wrong = admin.get(f"/api/batches/{bid}/tickets", params={"filter": "wrong"}).json()
     assert all(i["correct"] is False for i in wrong["items"])

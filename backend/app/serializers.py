@@ -135,7 +135,29 @@ def decision_out(d: Decision) -> dict:
     }
 
 
-def batch_out(b: Batch, provider: str | None = None, human: dict | None = None) -> dict:
+EMPTY_AI_STATS = {"reviewed": 0, "sent_as_is": 0, "edited": 0, "edit_rate": None, "avg_edit_ratio": None,
+                  "avg_edit_ratio_edited": None, "small_edits": 0, "medium_edits": 0, "large_edits": 0}
+
+
+def ai_review_out(b: Batch, stats: dict | None) -> dict:
+    return {
+        "status": b.review_status,
+        "model_config_id": b.reviewer_model_id,
+        "model_name": b.reviewer_model_name,
+        "total": b.review_total or 0,
+        "done": b.review_done or 0,
+        "failed": b.review_failed or 0,
+        "tokens_in": b.review_tokens_in,
+        "tokens_out": b.review_tokens_out,
+        "cost_usd": b.review_cost_usd,
+        "error": b.review_error,
+        "started_at": as_utc(b.review_started_at),
+        "finished_at": as_utc(b.review_finished_at),
+        **(stats or EMPTY_AI_STATS),
+    }
+
+
+def batch_out(b: Batch, provider: str | None = None, human: dict | None = None, ai: dict | None = None) -> dict:
     started, finished = as_utc(b.started_at), as_utc(b.finished_at)
     duration = round((finished - started).total_seconds(), 2) if started and finished else None
     return {
@@ -164,6 +186,7 @@ def batch_out(b: Batch, provider: str | None = None, human: dict | None = None) 
         "latency_p95_ms": b.latency_p95_ms,
         "human": human or {"tickets": 0, "handled": 0, "open": 0, "replies": 0, "unedited_rate": None,
                            "avg_edit_ratio": None, "relabel_rate": None, "median_handle_s": None},
+        "ai_review": ai_review_out(b, ai),
         "error": b.error,
         "created_by_name": b.created_by_name,
         "created_at": as_utc(b.created_at),
@@ -269,4 +292,6 @@ def batch_ticket_out(t: Ticket, tr: Triage | None, approve: Decision | None, tea
         "final_category": t.category,
         "edit_ratio": approve.edit_ratio if approve else None,
         "approved_by": approve.user_name if approve else None,
+        "approved_by_ai": bool(approve and approve.user_role == "ai_agent"),
+        "review_note": (approve.note or None) if approve and approve.user_role == "ai_agent" else None,
     }

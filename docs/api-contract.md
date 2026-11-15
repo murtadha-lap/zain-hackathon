@@ -73,7 +73,7 @@ ModelConfig = {
 
 Settings = {
   confidence_threshold: number,       // 0..1, chosen on the validation split
-  prompt_version: string,             // e.g. "triage_v3"
+  prompt_version: string,             // e.g. "triage_v4"
   escalate_without_confidence: boolean, // model without logprobs → escalate (default true)
   auto_triage: boolean,               // triage new Telegram tickets immediately with the live order
   allow_cloud_for_live_tickets: boolean, // default false: cloud models in the live order are skipped for live tickets
@@ -271,18 +271,27 @@ Seed teams (key → routing): `transfers` (failed_transfer high, wrong_recipient
 | method | path | role | body → response |
 |---|---|---|---|
 | GET | `/api/tickets` | any | query: `status` (comma list), `category`, `priority`, `team_key`, `escalation_reason`, `assignee` (`me`, `none` for unassigned, or a user id), `q` (text / ref search), `is_synthetic`, `source` (`live` = real customers, `batch` = any batch), `batch_id`, `sort` (`-created_at` default, `created_at`, `-priority`, `confidence`), `page`, `page_size` → `Page<TicketListItem>`. Scope: team_member → tickets of own team; agent/admin → all |
-| GET | `/api/tickets/{id}` | any (scoped) | → `TicketDetail` |
+| GET | `/api/tickets/{id}` | any (scoped) | → `TicketDetail` · 423 for an agent or team member when the ticket is open and someone else holds it (admins can always look) |
+| POST | `/api/tickets/{id}/open` | staff | → `TicketDetail`. The ticket page calls it on open: an open ticket nobody holds becomes the caller's (`assign` decision, note "Opened the ticket"); admins and finished tickets are left as they are · 423 when someone else holds it |
 | PUT | `/api/tickets/{id}/draft` | staff | `{draft_md}` → `TicketDetail` (autosave; logs at most one `draft_saved` decision per user per minute) |
 | PATCH | `/api/tickets/{id}/labels` | agent, admin, team_member (own team; cannot change category) | `{category?, secondary_category?, priority?, fields?, note?}` → `TicketDetail` (`relabel` decision; team follows routing table if category changed and status is routed) |
 | POST | `/api/tickets/{id}/route` | agent, admin | `{team_key?, note?}` (default: team from routing table) → `TicketDetail` (status `routed`) |
 | POST | `/api/tickets/{id}/approve` | agent, admin, team_member (own team) | `{draft_md, note?}` → `TicketDetail` (adds staff `Message`, status `resolved`, `approve` decision with `draft_edited`) · 400 if ticket is `new`/`processing` or draft empty |
 | POST | `/api/tickets/{id}/escalate` | team_member, admin | `{note}` → `TicketDetail` (status `escalated`, reason `manual`) |
 | POST | `/api/tickets/{id}/close` | staff | `{note?}` → `TicketDetail` |
-| POST | `/api/tickets/{id}/assign` | staff | `{user_id: number | null}` (`null` = unassign; agents/team may only assign themselves) → `TicketDetail` |
+| POST | `/api/tickets/{id}/assign` | staff | `{user_id: number | null}`: yourself = take an unassigned ticket; `null` = release it (holder, or an admin for a holder who is away). A released routed ticket goes to another member of the team. Admins are never assignees · 403 for another user id, 423 to take a ticket someone else holds |
 | POST | `/api/tickets/{id}/retriage` | agent, admin | `{model_config_id?}` (none = the live order with fallback) → `TicketDetail` (runs synchronously, new `Triage` row) |
 | POST | `/api/tickets/triage-waiting` | admin | → `{queued: number}`: triages every `new` real customer ticket (not batch tickets) with the live order, in the background |
 
-Nothing is ever sent to a customer without a human calling `approve`.
+Nothing is ever sent to a customer without a human calling `approve` (the AI team member only answers batch test tickets, which have no chat).
+
+**Who holds a ticket** (`services/assignment.py`). A routed ticket is given at once to the active member of its team with
+the fewest open tickets (ties: lower user id), so nobody has to pick it up; when the agent routes a ticket, or relabels it
+to another team, the new team's member gets it. An escalated ticket has no assignee: the first agent who opens it takes
+it (`POST /open`). While a ticket is open, only its holder can open or change it; every action of an agent or team member
+returns 423 otherwise, and an action on an unassigned open ticket takes it. Admins are never assignees and are not locked
+out. A member who is deactivated, moves team or changes role passes their open routed tickets to the rest of the team;
+a new member gets the team's routed tickets nobody holds. At startup, routed tickets nobody holds are handed out.
 
 ### Batches (admin)
 
@@ -291,8 +300,9 @@ Nothing is ever sent to a customer without a human calling `approve`.
 | GET | `/api/batches` | → `Batch[]` (newest first) |
 | GET | `/api/batches/{id}` | → `Batch` (poll every 2 s while `queued`/`running`) |
 | GET | `/api/batches/estimate?model_config_id=` | → `BatchEstimate` · 503 if the test split can't be loaded or downloaded |
-| POST | `/api/batches` | `{model_config_id, name?}` → `Batch`: one ticket per test-split row (`is_synthetic`, `batch_id`), triaged by that model in the background and routed / escalated into the real queues · 400 if the model can't run (vLLM unreachable, API key missing) |
-| DELETE | `/api/batches/{id}` | → `{ok}`: removes the batch and its test tickets (with their triages, messages, decisions); real tickets an older batch re-triaged only lose the tag · 409 while `queued`/`running` |
+| POST | `/api/batches/{id}/review` | `{model_config_id}` → `Batch`: the AI team member takes the batch's open routed tickets (also from team members) and reviews them with that model in the background; progress and results in `Batch.ai_review` · 409 while the batch runs or a review runs, 400 if there is nothing to review or the model can't run |
+| POST | `/api/batches` | `{model_config_id, name?, reviewer_model_config_id?}` (a reviewer: the routed tickets go to the AI team member instead of the team members, and it reviews them when the batch is done) → `Batch`: one ticket per test-split row (`is_synthetic`, `batch_id`), triaged by that model in the background and routed / escalated into the real queues · 400 if the model can't run (vLLM unreachable, API key missing) |
+| DELETE | `/api/batches/{id}` | → `{ok}`: removes the batch and its test tickets (with their triages, messages, decisions); real tickets an older batch re-triaged only lose the tag · 409 while `queued`/`running` or while the AI team member reviews it |
 | GET | `/api/batches/{id}/tickets` | query `filter` (`all`, `open`, `edited`, `wrong`, `escalated`, `failed`), `page`, `page_size` → `Page<BatchTicket>` |
 | GET | `/api/batches/names` | staff · → `{id, name, model_name, total}[]` for the source filter |
 

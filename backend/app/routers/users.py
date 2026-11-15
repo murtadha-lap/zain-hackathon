@@ -9,6 +9,7 @@ from ..models import Team, User
 from ..schemas import OkResponse, UserCreate, UserOut, UserUpdate
 from ..security import hash_password, revoke_user_sessions
 from ..serializers import user_out
+from ..services.assignment import distribute_unassigned, release_user
 from ..services.routing import team_names
 
 router = APIRouter(prefix="/api/users", tags=["users"])
@@ -35,6 +36,8 @@ def list_users(role: str | None = None, q: str | None = None, team_key: str | No
     stmt = select(User)
     if role:
         stmt = stmt.where(User.role == role)
+    else:  # the AI team member's account is not a person to manage
+        stmt = stmt.where(User.role != "ai_agent")
     if team_key:
         stmt = stmt.where(User.team_key == team_key)
     if q:
@@ -56,6 +59,9 @@ def create_user(body: UserCreate, session: Session = Depends(get_session), _=Dep
     user = User(email=email, full_name=body.full_name.strip(), role=body.role.value, team_key=team_key,
                 password_hash=hash_password(body.password))
     session.add(user)
+    session.flush()
+    if team_key:  # a team that had nobody: its waiting tickets go to the new member
+        distribute_unassigned(session, team_key)
     session.commit()
     session.refresh(user)
     return user_out(user, team_names(session))
@@ -67,6 +73,8 @@ def update_user(user_id: int, body: UserUpdate, request: Request, session: Sessi
     user = session.get(User, user_id)
     if user is None:
         raise HTTPException(404, "User not found")
+    if user.role == "ai_agent":
+        raise HTTPException(400, "The AI team member's account cannot be changed")
     data = body.model_dump(exclude_unset=True)
     if user.id == admin.id and (data.get("is_active") is False or (data.get("role") and data["role"] != "admin")):
         raise HTTPException(400, "You cannot deactivate or demote yourself")
@@ -76,10 +84,17 @@ def update_user(user_id: int, body: UserUpdate, request: Request, session: Sessi
         _require_staff_role(data["role"].value)
     role = data["role"].value if data.get("role") else user.role
     team_key = data["team_key"] if "team_key" in data else user.team_key
+    was = (user.role, user.team_key, user.is_active)
     user.team_key = _validate_team(session, role, team_key)
     user.role = role
     if data.get("is_active") is not None:
         user.is_active = data["is_active"]
+    if (user.role, user.team_key, user.is_active) != was:
+        session.add(user)
+        session.flush()
+        release_user(session, user.id)  # their open tickets go to the others in their old team
+        if user.is_active and user.team_key:
+            distribute_unassigned(session, user.team_key)
     if data.get("password"):
         user.password_hash = hash_password(data["password"])
         user.failed_logins, user.locked_until = 0, None  # a reset also lifts a sign-in lock
@@ -102,5 +117,7 @@ def deactivate_user(user_id: int, session: Session = Depends(get_session), admin
     user.is_active = False
     revoke_user_sessions(session, user.id)
     session.add(user)
+    session.flush()
+    release_user(session, user.id)
     session.commit()
     return {"ok": True}

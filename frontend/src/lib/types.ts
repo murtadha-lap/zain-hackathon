@@ -1,6 +1,7 @@
 // Mirrors docs/api-contract.md. Change the contract first, then this file.
 
-export type Role = "customer" | "agent" | "team_member" | "admin"
+// ai_agent: the AI team member that reviews batch tickets; it never signs in.
+export type Role = "customer" | "agent" | "team_member" | "admin" | "ai_agent"
 export type Category =
   | "failed_transfer"
   | "wrong_recipient"
@@ -328,8 +329,10 @@ export interface Batch {
   est_cost_usd: number | null
   latency_p50_ms: number | null
   latency_p95_ms: number | null
-  /** What people did with the batch's tickets in the queues. */
+  /** What people did with the batch's tickets in the queues (the AI team member's replies left out). */
   human: HumanStats
+  /** The AI team member on this batch: its run, and how many drafts it had to edit. */
+  ai_review: AiReview
   error: string | null
   created_by_name: string
   created_at: string
@@ -374,6 +377,43 @@ export interface ModelCompareRow {
   unedited_rate: number | null
   avg_edit_ratio: number | null
   relabel_rate: number | null
+  /** The AI team member's review of this model's drafts. */
+  ai_reviewed: number
+  ai_edited: number
+  ai_edit_rate: number | null
+  ai_avg_edit_ratio: number | null
+}
+export type AiReviewStatus = "queued" | "running" | "completed" | "failed"
+export interface AiReview {
+  /** null: the batch has no AI team member. */
+  status: AiReviewStatus | null
+  model_config_id: number | null
+  model_name: string | null
+  /** Tickets given to it in the last run. */
+  total: number
+  done: number
+  /** Could not review: passed to a person in the team. */
+  failed: number
+  tokens_in: number | null
+  tokens_out: number | null
+  cost_usd: number | null
+  error: string | null
+  started_at: string | null
+  finished_at: string | null
+  /** Replies it approved. */
+  reviewed: number
+  sent_as_is: number
+  edited: number
+  /** edited / reviewed */
+  edit_rate: number | null
+  /** Mean edit size over every reviewed reply: 0 = as is, 1 = rewritten. */
+  avg_edit_ratio: number | null
+  /** Mean edit size of the edited replies only. */
+  avg_edit_ratio_edited: number | null
+  /** Edit size under 0.15 / 0.15–0.5 / 0.5 and more. */
+  small_edits: number
+  medium_edits: number
+  large_edits: number
 }
 
 export interface BatchName {
@@ -403,6 +443,9 @@ export interface BatchTicket {
   final_category: Category | null
   edit_ratio: number | null
   approved_by: string | null
+  approved_by_ai: boolean
+  /** The AI team member's reason for its verdict. */
+  review_note: string | null
 }
 
 export type BatchTicketFilter = "all" | "wrong" | "escalated" | "failed" | "edited" | "open"

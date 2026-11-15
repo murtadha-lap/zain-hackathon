@@ -1,7 +1,7 @@
 "use client"
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { CircleDollarSign, Database, Loader2, Play } from "lucide-react"
+import { Bot, CircleDollarSign, Database, Loader2, Play } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useId, useState } from "react"
 import { toast } from "sonner"
@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { LoadingButton } from "@/components/admin/common"
 import { ModelSelect, ModelWarning, useModelChoice } from "@/components/admin/model-select"
 import { api, errorMessage } from "@/lib/api"
@@ -53,6 +54,8 @@ function NewBatchForm({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient()
   const router = useRouter()
   const choice = useModelChoice()
+  const reviewer = useModelChoice()
+  const [withReviewer, setWithReviewer] = useState(false)
   const [name, setName] = useState("")
 
   const estimate = useQuery({
@@ -63,7 +66,12 @@ function NewBatchForm({ onDone }: { onDone: () => void }) {
   })
 
   const create = useMutation({
-    mutationFn: () => api.post<Batch>("/batches", { name: name.trim() || undefined, model_config_id: choice.value }),
+    mutationFn: () =>
+      api.post<Batch>("/batches", {
+        name: name.trim() || undefined,
+        model_config_id: choice.value,
+        reviewer_model_config_id: withReviewer ? reviewer.value : undefined,
+      }),
     onSuccess: (batch) => {
       qc.invalidateQueries({ queryKey: qk.batches })
       qc.invalidateQueries({ queryKey: qk.overview })
@@ -76,7 +84,7 @@ function NewBatchForm({ onDone }: { onDone: () => void }) {
     onError: (err) => toast.error("Couldn't start the batch", { description: errorMessage(err) }),
   })
 
-  const canSubmit = choice.value !== null && !create.isPending && !estimate.isError
+  const canSubmit = choice.value !== null && !create.isPending && !estimate.isError && (!withReviewer || reviewer.value !== null)
 
   return (
     <form
@@ -121,6 +129,35 @@ function NewBatchForm({ onDone }: { onDone: () => void }) {
             ) : null}
           </div>
         </div>
+      </div>
+
+      <div className="grid gap-3 rounded-lg border p-3">
+        <div className="flex items-start gap-3">
+          <Bot className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+          <div className="grid flex-1 gap-1 text-sm">
+            <Label htmlFor={`${ids}-ai`} className="font-medium">
+              AI team member reviews the routed tickets
+            </Label>
+            <p className="text-muted-foreground text-xs">
+              Instead of the people in the teams, a model reviews each routed ticket: it sends the draft as it is or edits it, and
+              approves. The batch then shows how many drafts needed an edit. Escalated tickets still go to the agents.
+            </p>
+          </div>
+          <Switch id={`${ids}-ai`} checked={withReviewer} onCheckedChange={setWithReviewer} />
+        </div>
+        {withReviewer ? (
+          <div className="grid gap-2">
+            <Label htmlFor={`${ids}-reviewer`}>Reviewer model</Label>
+            <ModelSelect
+              id={`${ids}-reviewer`}
+              models={reviewer.models}
+              value={reviewer.value}
+              onChange={reviewer.setValue}
+              isLoading={reviewer.isLoading}
+            />
+            <ModelWarning model={reviewer.selected} liveTickets={false} />
+          </div>
+        ) : null}
       </div>
 
       <div className="grid gap-2">

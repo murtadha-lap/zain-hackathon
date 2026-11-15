@@ -1,6 +1,6 @@
 "use client"
 
-import { ArrowLeft, CalendarClock, Loader2, Mail, UserMinus, UserPlus, Users } from "lucide-react"
+import { ArrowLeft, CalendarClock, Loader2, Lock, Mail, UserMinus, Users } from "lucide-react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
@@ -118,27 +118,31 @@ export function TicketHeader({
           ) : (
             <span>Unassigned</span>
           )}
-          {!finished && !mine && me.role !== "admin" ? (
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={assign.isPending}
-              onClick={() => assign.mutate(me.id)}
-            >
-              {assign.isPending ? <Loader2 className="animate-spin" /> : <UserPlus />}
-              {ticket.assignee_id ? "Take over" : "Assign to me"}
-            </Button>
+          {ticket.assignee_id && !finished ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Lock className="size-3.5" aria-label="Locked to the assignee" />
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64">
+                {mine ? "Only you" : `Only ${ticket.assignee_name ?? "the assignee"}`} can open and edit this ticket until it is
+                finished or released.
+              </TooltipContent>
+            </Tooltip>
           ) : null}
-          {ticket.assignee_id && mine ? (
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={assign.isPending}
-              onClick={() => assign.mutate(null)}
-            >
-              {assign.isPending ? <Loader2 className="animate-spin" /> : <UserMinus />}
-              Unassign
-            </Button>
+          {ticket.assignee_id && !finished && (mine || me.role === "admin") ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="ghost" size="xs" disabled={assign.isPending} onClick={() => assign.mutate(null)}>
+                  {assign.isPending ? <Loader2 className="animate-spin" /> : <UserMinus />}
+                  Release
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent className="max-w-64">
+                {ticket.status === "routed"
+                  ? "Give it back: it goes to another member of the team."
+                  : "Give it back: the next person who opens it takes it."}
+              </TooltipContent>
+            </Tooltip>
           ) : null}
         </div>
       </div>
