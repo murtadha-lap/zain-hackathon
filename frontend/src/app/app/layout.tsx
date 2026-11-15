@@ -1,12 +1,13 @@
 "use client"
 
+import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Fragment, Suspense, useEffect } from "react"
 import {
   Breadcrumb,
   BreadcrumbItem,
+  BreadcrumbLink,
   BreadcrumbList,
-  BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Separator } from "@/components/ui/separator"
@@ -43,10 +44,15 @@ function Crumbs() {
             SEGMENT_LABEL[p] ??
             (isId ? (parts[i - 1] === "tickets" ? `ZS-${p.padStart(6, "0")}` : `#${p}`) : humanize(p))
           const last = i === parts.length - 1
+          const href = "/" + parts.slice(0, i + 1).join("/")
           return (
             <Fragment key={`${p}-${i}`}>
               <BreadcrumbItem className={i === 0 ? "hidden md:block" : undefined}>
-                {last ? <BreadcrumbPage>{label}</BreadcrumbPage> : <span>{label}</span>}
+                <BreadcrumbLink asChild className={last ? "text-foreground" : undefined}>
+                  <Link href={href} aria-current={last ? "page" : undefined}>
+                    {label}
+                  </Link>
+                </BreadcrumbLink>
               </BreadcrumbItem>
               {!last ? <BreadcrumbSeparator className={i === 0 ? "hidden md:block" : undefined} /> : null}
             </Fragment>

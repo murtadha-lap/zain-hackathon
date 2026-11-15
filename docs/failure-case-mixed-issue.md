@@ -48,7 +48,7 @@ More detail from the stored answers:
 
 So the check worked as designed. The input to the check was wrong.
 
-**Root cause: the prompt.** `triage_v1` was written as the short instruction a fine-tuned model is trained
+**Root cause: the prompt.** `triage_v1` ([`docs/prompts/triage_v1.txt`](prompts/triage_v1.txt)) was written as the short instruction a fine-tuned model is trained
 with. It lists the keys of the answer and says nothing about what they mean:
 
 > ... return ONLY a JSON object with keys: category, secondary_category, priority, fields{...}, flags,
@@ -78,7 +78,8 @@ and low confidence became the main reason for escalation.
 ### Step 2: a prompt designed from zero (`triage_v3`)
 
 The one-sentence patch showed that the base model follows what the prompt says. The prompt was therefore
-rewritten to say everything the labels assume: [`docs/prompts/triage_v3.txt`](prompts/triage_v3.txt).
+rewritten to say everything the labels assume: [`backend/app/prompts/triage_v3.txt`](../backend/app/prompts/triage_v3.txt).
+It is now the default prompt of the app.
 
 How it was built:
 
@@ -158,10 +159,11 @@ The fix is not complete, and the open points are measured too.
 - **Context limit.** With `--max-model-len 4096` and 1,024 output tokens, a message of about 1,100 tokens
   (roughly 3,000 Arabic characters) still fits. The longest training ticket has 972 characters; a Telegram
   message can have 4,096. Serving with `--max-model-len 8192` removes the limit.
-- **The fine-tuned model was not retested.** The live prompt is one setting for all models, and the LoRA
-  adapter was not being served when this was done. The default in the code
-  ([`routing.py`](../backend/app/services/routing.py)) is still `triage_v1`; `triage_v3` is applied in
-  Admin → Settings.
+- **The fine-tuned model was not tested with it.** The prompt is one setting for all models, and the LoRA
+  adapter was not being served when this was done. An adapter trained with `triage_v1` has to be retrained
+  or measured with `triage_v3` before it is used.
+- **Existing databases keep their saved prompt.** `triage_v3` is the default for a new database; a
+  deployment that already runs gets it by pasting the file into Admin → Settings.
 
 One disclosure on method: the test split is locked for prompt work. The failure was found on a test batch,
 and the one-sentence patch was tried once on 60 test tickets before the rule was applied strictly. The
@@ -188,14 +190,15 @@ redesign and all of its drafts used training tickets only.
 ```bash
 cd backend
 # score any prompt on the validation split (writes nothing; --model-id is the model's id in Admin -> Models)
-python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split val --model-id 2
+python ../scripts/eval_prompt.py --prompt app/prompts/triage_v3.txt --split val --model-id 2
 # the sample of 150 training tickets used for the drafts
-python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v3.txt --split train --limit 150 --model-id 2
+python ../scripts/eval_prompt.py --prompt app/prompts/triage_v3.txt --split train --limit 150 --model-id 2
+# the first prompt, to see the failure again
+python ../scripts/eval_prompt.py --prompt ../docs/prompts/triage_v1.txt --split val --model-id 2
 ```
 
 For the test numbers, paste a prompt into Admin → Settings → system prompt and start a batch with the base
-model in Admin → Batches. To see the failure again, use the default prompt (`DEFAULT_SYSTEM_PROMPT` in
-`backend/app/services/routing.py`).
+model in Admin → Batches.
 
 The same night showed a second, smaller failure: the first batch stopped at 174 of 200 when the terminal
 running the server was closed. Batches now continue after a restart; see the

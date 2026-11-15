@@ -197,14 +197,14 @@ def test_admin_crud_and_model_test(client, login):
         assert admin.delete(f"/api/models/{m['id']}").json() == {"ok": True}
 
     s = admin.put("/api/settings", json={"confidence_threshold": 0.7}).json()
-    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v1"
+    assert s["confidence_threshold"] == 0.7 and s["prompt_version"] == "triage_v3"
     # the system prompt lives in settings (not a file); the version is just a label recorded on each triage
     assert "{created_at}" in s["system_prompt"]
     assert admin.put("/api/settings", json={"system_prompt": "  "}).status_code == 422
     assert admin.put("/api/settings", json={"system_prompt": "no date placeholder"}).status_code == 422
     new_prompt = s["system_prompt"] + " Be brief."
-    s = admin.put("/api/settings", json={"system_prompt": new_prompt, "prompt_version": "triage_v2"}).json()
-    assert s["system_prompt"] == new_prompt and s["prompt_version"] == "triage_v2"
+    s = admin.put("/api/settings", json={"system_prompt": new_prompt, "prompt_version": "triage_v4"}).json()
+    assert s["system_prompt"] == new_prompt and s["prompt_version"] == "triage_v4"
 
     teams = admin.get("/api/teams").json()
     assert len(teams) == 7 and next(t for t in teams if t["key"] == "transfers")["member_count"] == 1

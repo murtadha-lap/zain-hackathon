@@ -147,11 +147,23 @@
     font-family: var(--font-plex-arabic), var(--font-geist-sans), sans-serif;
     line-height: 1.85;
   }
+  /* Everything still scrolls (wheel, touch, keyboard), but no scrollbar is drawn. */
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  *::-webkit-scrollbar {
+    display: none;
+  }
+  [data-slot="scroll-area-scrollbar"] {
+    display: none;
+  }
 }
 
 @layer utilities {
+  /* Kept for existing markup; scrollbars are hidden app-wide (see base layer). */
   .scrollbar-thin {
-    scrollbar-width: thin;
+    scrollbar-width: none;
   }
   mark.grounded {
     @apply rounded-sm px-0.5 bg-primary/15 text-foreground ring-1 ring-primary/30;

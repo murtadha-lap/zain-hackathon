@@ -71,7 +71,7 @@ At startup the server also creates the tables and seeds the teams, routing and p
 | `DATA_DIR` | `<repo>/data` | where `test.jsonl` for batches is read from (downloaded when missing) |
 | `ANTHROPIC_API_KEY`, ... | | Optional. Keys are pasted into Admin → Models and stored encrypted (`app/llm/keys.py`, key derived from `JWT_SECRET`); a model with no saved key reads the variable named in `api_key_env`, or the provider's usual one |
 
-Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v1`, a label recorded on each triage), `system_prompt` (the prompt text), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
+Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v3`, a label recorded on each triage), `system_prompt` (the prompt text; the default is `app/prompts/triage_v3.txt`), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
 
 ## Auth
 

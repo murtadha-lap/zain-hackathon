@@ -73,7 +73,7 @@ ModelConfig = {
 
 Settings = {
   confidence_threshold: number,       // 0..1, chosen on the validation split
-  prompt_version: string,             // e.g. "triage_v1"
+  prompt_version: string,             // e.g. "triage_v3"
   escalate_without_confidence: boolean, // model without logprobs → escalate (default true)
   auto_triage: boolean,               // triage new Telegram tickets immediately with the live order
   allow_cloud_for_live_tickets: boolean, // default false: cloud models in the live order are skipped for live tickets

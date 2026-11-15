@@ -59,6 +59,12 @@ export function duration(seconds: number | null | undefined) {
   return `${(seconds / 86400).toFixed(1)}d`
 }
 
+// Exact whole seconds ("136 s"), where the rounded minutes of duration() hide too much.
+export function seconds(value: number | null | undefined) {
+  if (value === null || value === undefined) return "—"
+  return `${Math.round(value).toLocaleString()} s`
+}
+
 export function initials(name: string | null | undefined) {
   if (!name) return "?"
   return name

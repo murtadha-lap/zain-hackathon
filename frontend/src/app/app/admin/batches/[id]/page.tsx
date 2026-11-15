@@ -54,7 +54,7 @@ import { useSettings } from "@/components/admin/queries"
 import { rememberSource, useSourceFilter } from "@/components/tickets/source-filter"
 import { useTeams } from "@/lib/hooks"
 import { api, ApiError, errorMessage } from "@/lib/api"
-import { compact, dateTime, duration, ms, percent, timeAgo, usd } from "@/lib/format"
+import { compact, dateTime, duration, ms, percent, seconds, timeAgo, usd } from "@/lib/format"
 import { qk } from "@/lib/hooks"
 import type { Batch, BatchTicket, BatchTicketFilter, Page } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -92,7 +92,7 @@ function LiveProgress({ batch }: { batch: Batch }) {
           </div>
           <div className="text-muted-foreground flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
             {batch.status === "queued" ? <span>Waiting for a worker…</span> : null}
-            {elapsed !== null ? <span>Elapsed {duration(elapsed)}</span> : null}
+            {elapsed !== null ? <span>Elapsed {seconds(elapsed)}</span> : null}
             {rate ? <span>{rate >= 1 ? `${rate.toFixed(1)} tickets/s` : `${(60 * rate).toFixed(1)} tickets/min`}</span> : null}
             {eta !== null ? <span className="text-foreground font-medium">≈ {duration(eta)} left</span> : null}
             {batch.finished_at ? <span>Finished {dateTime(batch.finished_at)}</span> : null}
@@ -471,7 +471,7 @@ export default function BatchDetailPage() {
           icon={Timer}
           label="Duration"
           tone="default"
-          value={duration(batch.duration_s)}
+          value={seconds(batch.duration_s)}
           helper={`${batch.total.toLocaleString()} tickets${active ? " · still running" : ""}`}
           info="Wall-clock time of the whole batch, with the configured batch concurrency."
         />

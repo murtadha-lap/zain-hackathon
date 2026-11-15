@@ -5,6 +5,17 @@ release, so write it for the people who deploy the app.
 
 ## [Unreleased]
 
+### Triage prompt
+
+- **New default system prompt, `triage_v3`** (`backend/app/prompts/triage_v3.txt`). It defines every
+  category, field and flag, so a model that was not fine-tuned can follow it: Qwen3.5-4B without an
+  adapter went from 0 to 151 of 200 test tickets routed, and from 75.5% to 91.5% category accuracy.
+  The story is in `docs/failure-case-mixed-issue.md`.
+- **An existing database keeps its saved prompt.** To switch, paste the file into
+  **Admin → Settings → system prompt** and set the version to `triage_v3`.
+- The prompt is about 2,000 tokens instead of about 190. Serve vLLM with `--max-model-len 4096` or
+  more; 8192 if customers send very long messages.
+
 ### Batches
 
 - **A batch survives a restart.** When the server stops while a batch is running, the batch continues
