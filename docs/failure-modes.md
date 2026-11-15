@@ -1,7 +1,7 @@
 # Errors and failures
 
 Where the system fails, how it handles each failure, the failures that already happened, and what is still
-weak. Numbers are from [`statistics.md`](statistics.md) (200 test tickets, gemma-4-E4B, prompt `triage_v4`).
+weak. Numbers are from [`mvp-result.md`](mvp-result.md) (200 test tickets, gemma-4-E4B, prompt `triage_v5`).
 
 ## 1. The rule: when in doubt, a person decides
 
@@ -16,13 +16,13 @@ So the system is built to fail in one direction: more tickets for people, never 
 
 | failure | how it is found | what happens | measured |
 | --- | --- | --- | --- |
-| Model invents a reference, amount or date | code: every value must appear in the ticket text | value blanked, ticket to an agent (`grounding_failed`) | 9 of 200 tickets had such a value, all 9 reached a person; 1 was an invented reference |
+| Model invents a reference, amount or date | code: every value must appear in the ticket text | value blanked, ticket to an agent (`grounding_failed`) | 1 of 200 tickets had such a value (an invented reference) and it reached a person; with Qwen3.5-4B 9 of 200, all 9 reached a person |
 | Ticket text tries to instruct the model | the text is data only, the output is forced to the schema, the model flags it | ticket to an agent (`instruction_in_text`) | 8 of 8 caught |
 | Two problems in one ticket | a secondary category or the mixed-issue flag | ticket to an agent, never split by guessing | 13 of 15 caught |
-| Category is unclear | the model's ambiguous flag, or confidence below 0.80 | ticket to an agent | **3 of 12 caught**: the weakest point, see section 4 |
-| Model is confidently wrong | confidence from token logprobs against the threshold | below the threshold: ticket to an agent | 5 of 164 routed tickets had a wrong category |
+| Category is unclear | the model's ambiguous flag, or confidence below 0.80 | ticket to an agent | **1 of 12 caught**: the weakest point, see section 4 |
+| Model is confidently wrong | confidence from token logprobs against the threshold | below the threshold: ticket to an agent | 10 of 175 routed tickets had a wrong category |
 | Model gives no confidence (cloud model without logprobs) | confidence is missing | ticket to an agent (`no_confidence`) | by design: every ticket of such a model is escalated |
-| Invalid JSON | schema-constrained decoding, then Pydantic validation | one retry, then ticket to an agent (`model_error`) | 0 of 1,000 answers in the last five batches |
+| Invalid JSON | schema-constrained decoding, then Pydantic validation | one retry, then ticket to an agent (`model_error`) | 0 of 200 answers for gemma-4-E4B; 3 of 200 for Qwen3.5-4B |
 | Model server down, timeout, refusal | the call fails | the next model of the live order runs; if all fail, ticket to an agent (`model_error`) | happened on a real ticket, see section 3 |
 | Batch started while its model is down | a reachability check before any ticket is created | batch refused with the reason | |
 | Server stops during a batch | unfinished batches are found at the next start | the batch continues; if its model cannot run, it closes as failed | happened once, see section 3 |
@@ -65,18 +65,20 @@ closed. Each of those tickets would have gone to the agents as `model_error` aft
 examples had been showing the model the compact format. Code now adds one line to every system prompt
 (*write the JSON on a single line*), and the same prompt gives 0 errors
 ([`failure-case-mixed-issue.md`](failure-case-mixed-issue.md), section 9). It was found on validation
-tickets before any batch ran with it.
+tickets before any batch ran with it. For Qwen3.5-4B the rule is not enough: 3 of its 200 test answers
+still ran to the token limit, and those tickets went to the agents as `model_error`.
 
-**The test split was used more often than planned.** It was meant to run once and ran six times, and the
+**The test split was used more often than planned.** It was meant to run once and ran about ten times, and the
 reply rewrite came from reading test drafts. This is a failure of method, not of the software. It is
 written out in [`statistics.md`](statistics.md), section 1.
 
 ## 4. What is still weak
 
-- **Unclear tickets are routed: 9 of 12.** In total 11 of the 35 test tickets that need a person went to a
-  team instead. They were routed with confidence 0.94 to 1.00, so the threshold does not help: the model is
-  sure about its first choice. A team member still approves the reply, so nothing wrong is sent, but the
-  ticket skips the agent who should pick the team. Not tuned on the test split.
+- **Unclear tickets are routed: 11 of 12.** In total 13 of the 35 test tickets that need a person went to a
+  team instead. The model is sure about its first choice (average confidence 0.98), so the threshold does
+  not help. A team member still approves the reply, so nothing wrong is sent, but the ticket skips the
+  agent who should pick the team. With the earlier prompt `triage_v4` it was 9 of 12 and 11 of 35; Qwen3.5-4B
+  catches more (7 of 12) because it is less sure of everything. Not tuned on the test split.
 - **No fine-tuned model.** Everything runs prompt only. The LoRA fine-tune on the training split has not
   been done (section 5).
 - **No free cloud model routes tickets.** A cloud model without logprobs has no confidence, and with the
@@ -98,18 +100,32 @@ written out in [`statistics.md`](statistics.md), section 1.
 - **No human-edit data.** No person has reviewed a batch yet, so how much people change the drafts is
   not measured.
 
-## 5. What is next: train the model
+## 5. What is next
 
-The next step is to fine-tune the triage model on the training split of the dataset we built:
+Three steps, in this order.
+
+**1. Finish the test with people.** Agents and team members work through the 400 tickets of the two test
+batches in the queues: fix labels, edit the draft, approve. This measures how much of each model's draft a
+person has to change, which no number above shows.
+
+**2. Train Qwen3.5-4B and test it.** Fine-tune the model on the training split of the dataset we built,
 [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets)
-(900 training tickets, 100 validation, 200 test).
+(900 training tickets, 100 validation, 200 test):
 
 1. Train a LoRA adapter on the 900 training tickets (`data/train.jsonl`).
 2. Pick the checkpoint and recalibrate the confidence threshold on the 100 validation tickets.
 3. Serve the adapter with vLLM and add it in Admin → Models ([`vllm.md`](vllm.md)).
-4. Write a new locked test set that includes messages written by people, because the current test split has
-   been seen too often (section 3).
-5. Run the comparison once: prompt only against fine-tuned, on the same tickets.
+4. Run the same test batch on it.
 
-What the fine-tune should improve first: the unclear tickets (3 of 12 caught) and the escalation recall
-(24 of 35). A fine-tuned model also needs a much shorter prompt, which lowers the time per ticket.
+What the fine-tune should improve first: the unclear tickets (1 of 12 caught by the live model) and the
+tickets that need a person (22 of 35). A fine-tuned model also needs a much shorter prompt, which lowers
+the time per ticket.
+
+**3. Compare all results with Claude Sonnet 5.5** through the Claude API, on the same synthetic test tickets
+(no customer text is sent to a cloud model): prompt-only
+gemma-4-E4B, prompt-only Qwen3.5-4B, trained Qwen3.5-4B and Claude Sonnet 5.5. Claude Sonnet 5.5 generated the
+dataset and its labels, so its score is a ceiling to compare against, not a fair competitor. A cloud model
+returns no logprobs, so it has no confidence score: the comparison is on categories, fields and drafts.
+
+After these: a new locked test set that includes messages written by people, because the current test split
+has been seen too often (section 3).

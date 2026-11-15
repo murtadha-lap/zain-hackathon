@@ -19,20 +19,38 @@ vllm --version
 
 ## 2. Serve the model
 
-**What the project runs today:** gemma-4-E4B, prompt only. Our server loads a 4-bit QAT build of Google's gemma-4-E4B-it from a local folder and serves it under the name `gemma-4-E4B`, with a 4,096-token context. No model has been fine-tuned yet.
+**What the project runs today:** gemma-4-E4B, prompt only, on one NVIDIA RTX 5060 Ti with 16 GB (vLLM 0.32.0). Our server loads Google's own 4-bit build, `google/gemma-4-E4B-it-qat-w4a16-ct`, and serves it under the name `gemma-4-E4B`, with a 4,096-token context and text only. No model has been fine-tuned yet.
 
 ```bash
-vllm serve /path/to/gemma-4-E4B-it-qat-w4a16-ct \
+vllm serve google/gemma-4-E4B-it-qat-w4a16-ct \
   --served-model-name gemma-4-E4B \
+  --language-model-only \
   --port 8001 \
   --max-model-len 4096 \
   --max-logprobs 20 \
   --logprobs-mode processed_logprobs
 ```
 
-* The model folder, the served name and the context length are the ones our server uses. The two logprobs flags are the ones this guide recommends; check them against your vLLM version.
+* `--language-model-only`: the model also accepts images and audio; triage needs text only, so those parts are not loaded.
+* The model, the served name, the context length and `--language-model-only` are the ones our server uses. The two logprobs flags are the ones this guide recommends; check them against your vLLM version.
 * `--served-model-name gemma-4-E4B`: the name requests use. It must be the **model id** of the row in Admin → Models (the seed uses `gemma-4-E4B`).
-* The earlier baseline, Qwen3.5-4B, is served the same way on its own port (`vllm serve Qwen/Qwen3.5-4B --port 8002 ...`); the seed expects it at `http://localhost:8002/v1`.
+* The second model, Qwen3.5-4B, is served the same way on its own port (`vllm serve Qwen/Qwen3.5-4B --port 8002 ...`); the seed expects it at `http://localhost:8002/v1`. The README has the short install-and-run steps for it.
+
+The two models as they run on our server:
+
+| | Qwen3.5-4B | gemma-4-E4B |
+| --- | --- | --- |
+| Weights | `Qwen/Qwen3.5-4B` (official) | `google/gemma-4-E4B-it-qat-w4a16-ct` (official) |
+| Made by | Alibaba (Qwen) | Google DeepMind |
+| Quantization | none: all weights are 16-bit (BF16) | 4-bit weights, 16-bit math (W4A16), made by Google with quantization-aware training |
+| Parameters | about 4.66 billion (4.33 language, 0.33 image) | about 4 billion that do the main work ("E4B"), plus a 2.8-billion per-layer lookup table |
+| Size on disk | 8.8 GB | 11.5 GB |
+| Model weights in GPU memory | 8.56 GiB | 10.13 GiB |
+| Inputs | text and images; vision is loaded but only text is used | text, images and audio; vision and audio are switched off |
+| Context the model supports / set on the server | 262K / 4,096 tokens | 131K / 4,096 tokens |
+| Thinking mode | yes, see section 5 | no |
+
+Each model fits the 16 GB card on its own, not both at once, so the test batches ran one model after the other. gemma-4-E4B is larger on disk than its "4-bit" name suggests because its embedding tables and output layer stay 16-bit. Qwen3.5-4B is not quantized at all; an FP8 or 4-bit build would roughly halve its memory use.
 
 **Planned: a fine-tuned LoRA adapter.** No adapter exists yet. Once one is trained on the dataset's training split, serve it next to its base model:
 

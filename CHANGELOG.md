@@ -18,6 +18,9 @@ release, so write it for the people who deploy the app.
   `docs/statistics.md` with the per-ticket results in `docs/results/test-batches.jsonl`, and
   `docs/failure-modes.md`. The README gained sample inputs, a results section and a complete disclosure
   table, and says plainly that no model has been fine-tuned yet.
+- **`docs/mvp-result.md` and `docs/mvp-result.pdf`:** the test result of the system as submitted, for
+  both models, with what is next: people finish the test, Qwen3.5-4B is trained, and all results are
+  compared with Claude Sonnet 5.5.
 
 ### Live updates
 
@@ -64,7 +67,7 @@ release, so write it for the people who deploy the app.
 - **New default system prompt, `triage_v5`: the department itself answers.** The draft reply now comes
   from the team that owns the ticket ("وياك قسم الحوالات", "راح نراجع العملية") instead of a front desk
   that passes it on. The classification rules are those of `triage_v4`, which moved to `docs/prompts/`.
-  On the validation split it scores like `triage_v4`; it was not run on the test split.
+  On the validation split it scores like `triage_v4`; its test result is in `docs/mvp-result.md`.
 - **The answer format no longer depends on the prompt.** Code adds one line to every system prompt
   (*write the JSON on a single line*). Without it, a prompt with no compact example made the model
   pretty-print the JSON and never close it: 20 of 100 validation tickets failed with `triage_v5`.

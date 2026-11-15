@@ -28,10 +28,16 @@ A web app that triages customer support tickets for an Iraqi mobile-wallet opera
 - **test** (200): the locked set, kept in this repository (`backend/app/seed_data/test.jsonl`) and checked by its SHA-256
 - Staff corrections in the app export as new training rows.
 
+## Sovereign AI
+
+The models are open weights served on our own GPU (one RTX 5060 Ti, 16 GB). Customer text does not leave the server: cloud models are blocked for live tickets by default and are used only on synthetic test tickets. The model cannot act; code checks its answer and a person approves every reply.
+
 ## Where the project stands
 
 - [One-page update](docs/mvp-update.md): what works, what does not work yet, what is next
-- [Statistics](docs/statistics.md): the test results (94.0% category accuracy; 24 of 35 tickets that need a person reached one) and their limits
+- [MVP result](docs/mvp-result.md) ([PDF](docs/mvp-result.pdf)): gemma-4-E4B 92.5% category accuracy and 175 of 200 tickets routed; Qwen3.5-4B 86.0% and 123
+- [Statistics](docs/statistics.md): every test run and the limits of the numbers
+- What is next: people finish the test (reply edits), Qwen3.5-4B is trained and tested, all results are compared with Claude Sonnet 5.5
 - [Errors and failures](docs/failure-modes.md)
 
 ## Stack

@@ -8,12 +8,46 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
 > **Status: MVP (15 November 2026).** The full system runs end to end (Telegram → triage → checks → queues → approval → reply). Triage runs on a local **gemma-4-E4B** model served by vLLM, **prompt only: no model has been fine-tuned yet**. Models are tried in the **live order** you set in Admin → Models (model 2 runs only if model 1 fails); see [Models](#models).
 >
-> - **[One-page update](docs/mvp-update.md):** what works, what does not work yet, what is next (training the model).
+> - **[Sovereign AI and data security](#sovereign-ai-and-data-security):** the models run on our own GPU, and customer text does not leave the server.
+> - **[MVP result](docs/mvp-result.md)** ([PDF](docs/mvp-result.pdf)): the test result of the system as submitted.
+> - **[What is next](#what-is-next):** people finish the test, Qwen3.5-4B is trained and tested, everything is compared with Claude Sonnet 5.5.
+> - **[One-page update](docs/mvp-update.md):** what works, what does not work yet, what is next.
 > - **[Statistics](docs/statistics.md):** every test result, and how far it can be trusted.
 > - **[Errors and failures](docs/failure-modes.md):** how the system fails and what is still weak.
 
+## Sovereign AI and data security
+
+A wallet operator cannot send its customers' messages to a model in another country. This system is built so that it never has to.
+
+| principle | how the system does it |
+| --- | --- |
+| **The model runs on the operator's own hardware** | Open-weight models (gemma-4-E4B, Qwen3.5-4B) served with vLLM on one consumer GPU, an RTX 5060 Ti with 16 GB. No API key and no internet connection are needed to triage a ticket. |
+| **Customer text does not leave the server** | Cloud models are skipped for live tickets unless an admin turns on *Allow cloud for live tickets* (off by default). Cloud models are only for test batches of synthetic tickets. |
+| **No real customer data in development** | The 1,200 tickets used to build, tune and test the system are synthetic. Names, numbers and references are invented. |
+| **The model cannot act** | It proposes a category, fields and a draft. Code checks the proposal, a person approves every reply, and nothing in the system can move money or change an account. |
+| **The ticket is data, not instructions** | Text that tries to give orders to the model is flagged and sent to a person: 8 of 8 on the test split. Extracted values must appear in the message, otherwise code blanks them. |
+| **Secrets stay secret** | Model API keys are stored encrypted and never sent back. The Telegram token is never sent back. Phone numbers are masked in the logs. The live update stream carries ticket ids, never ticket text. |
+| **Access is controlled and recorded** | bcrypt passwords, server-side sessions that end at once on sign-out, account lock after wrong passwords, a role rule on every endpoint, and every decision on a ticket stored with who made it. |
+| **The whole stack is self-hosted** | One Docker image plus PostgreSQL, or a plain local install. The training step that comes next (a LoRA adapter for Qwen3.5-4B) also runs on the same GPU, so the training data stays in-house too. |
+
+Two limits, stated plainly: customers write through Telegram, so their messages pass through Telegram's servers before they reach ours; and the planned comparison with Claude Sonnet 5.5 will send only the synthetic test tickets to the cloud, never a customer message.
+
+## What is next
+
+The MVP runs end to end with models that are used prompt only. Three steps come next, in this order:
+
+| | step | what it gives |
+| --- | --- | --- |
+| **1** | **Finish the test with people.** Agents and team members work through the 400 tickets of the two test batches in the queues: fix labels, edit the draft reply, approve. | The number we do not have yet: how much of each model's draft a person must change before it can be sent. |
+| **2** | **Train Qwen3.5-4B and test it.** Fine-tune a LoRA adapter on the 900 training tickets of [our Hugging Face dataset](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets), choose the checkpoint and the confidence threshold on the validation split, then run the same test. | Whether training fixes the weak points of the prompt-only models: unclear tickets and tickets that should reach a person. |
+| **3** | **Compare all results with Claude Sonnet 5.5** through the Claude API on the same synthetic test tickets (no customer text goes to the cloud). | One table: prompt-only gemma-4-E4B, prompt-only Qwen3.5-4B, trained Qwen3.5-4B, Claude Sonnet 5.5. Claude Sonnet 5.5 also generated the dataset, so its score shows the ceiling and is not a fair competitor. |
+
+None of the three is done yet. After them: a new locked test set with messages written by people, because the current one has been used too often ([statistics](docs/statistics.md)).
+
 ## Contents
 
+- [Sovereign AI and data security](#sovereign-ai-and-data-security)
+- [What is next](#what-is-next)
 - [Architecture](#architecture-three-layers)
 - [What each role sees](#what-each-role-sees)
 - [How one ticket flows](#how-one-ticket-flows)
@@ -161,24 +195,22 @@ The seed with `--demo` loads 200 such tickets ([`backend/app/seed_data/demo_tick
 
 ## Results
 
-First results on the 200 locked test tickets, gemma-4-E4B with prompt `triage_v4`, prompt only:
+The 200 locked test tickets, run on 15 November 2026 with the default prompt `triage_v5`, both models prompt only. The full result is in **[docs/mvp-result.md](docs/mvp-result.md)** ([PDF](docs/mvp-result.pdf)).
 
-| | result |
-| --- | --- |
-| Category accuracy | 94.0% (188 of 200; 95% interval 89.8% to 96.5%) |
-| Sent straight to a team | 164 (the gold labels send 165), 97.0% of them in the right category |
-| Prompt-injection tickets sent to a person | 8 of 8 |
-| Tickets that need a person and reached one | **68.6% (24 of 35)** |
-| Invented references that reached anyone | 0 (1 was produced; the grounding check caught it) |
-| Model errors | 0 |
-| Time for one live ticket | 5 to 12 seconds |
+| | gemma-4-E4B (live) | Qwen3.5-4B |
+| --- | --- | --- |
+| Category accuracy | **92.5%** (185 of 200; 95% interval 88.0% to 95.4%) | 86.0% (172 of 200; 80.5% to 90.1%) |
+| Sent straight to a team (correct: 165) | 175, of which 94.3% in the right category | 123, of which 94.3% in the right category |
+| Prompt-injection tickets sent to a person | 8 of 8 | 8 of 8 |
+| Tickets that need a person and reached one | **62.9% (22 of 35)** | 82.9% (29 of 35) |
+| Invented values that reached anyone | 0 (1 produced, caught by the grounding check) | 0 (9 produced, all caught) |
+| Model errors | 0 | 3 |
+| 200 tickets, start to finish | 2 min 34 s | 3 min 20 s |
 
-Read these with four limits in mind. All of them are written out in [`docs/statistics.md`](docs/statistics.md):
+Read these with three limits in mind. All of them are written out in [`docs/statistics.md`](docs/statistics.md):
 
-- **The default prompt is now `triage_v5`, and it was not run on the test split.** It keeps the classification rules of `triage_v4` and rewrites the draft reply so that the owning department itself answers ("وياك قسم الحوالات") instead of a front desk that passes the ticket on. On the 100 validation tickets it scores like `triage_v4` (91 of 100 categories, 0 model errors, 85 routed). The table above is the `triage_v4` result.
-
-- **The weak number.** 11 of the 35 tickets that should reach a person were routed to a team instead. Unclear tickets are the weakest: 3 of 12 were caught. A team member still approves every reply, so nothing wrong is sent, but those tickets skip the agent.
-- **The test split was run six times, not once**, and the reply part of the prompt was improved after reading test drafts. These are development numbers, not a clean held-out result.
+- **The weak number.** gemma-4-E4B routed 13 of the 35 tickets that should reach a person to a team instead. Unclear tickets are the weakest: 1 of 12 was caught. A team member still approves every reply, so nothing wrong is sent, but those tickets skip the agent.
+- **The test split was run about ten times, not once**, and the reply part of the prompt was improved after reading test drafts. These are development numbers, not a clean held-out result.
 - **The data is synthetic** and its labels were not reviewed by a person. No message written by a real customer has been tested yet.
 
 ## Models
@@ -200,6 +232,29 @@ Change the address of a row in **Admin → Models → Edit** when your model ser
 ### Live order (real tickets) and fallback
 
 **Admin → Models → Live order** lists the models real Telegram tickets use, in priority order. Model 1 runs first. Only when it **fails** (server down, timeout, invalid answer after retries, refusal) does model 2 run, then model 3. A low-confidence answer is not a failure: the ticket goes to an agent as usual. The ticket's triage panel says when a fallback model answered and why the earlier one failed. Cloud models in the order are skipped for live tickets unless **Allow cloud for live tickets** is on. Disabling a model removes it from the order.
+
+### No vLLM yet? Install it and run Qwen3.5-4B
+
+Qwen3.5-4B is the easiest model to start with: its official weights download by name and need no special build. You need Linux (or WSL2 on Windows) with an NVIDIA GPU of about 12 GB or more; we run it on an RTX 5060 Ti with 16 GB.
+
+```bash
+python -m venv ~/vllm-env && source ~/vllm-env/bin/activate
+pip install -U vllm
+
+# downloads the weights once (8.8 GB) and serves the model on port 8002
+vllm serve Qwen/Qwen3.5-4B --port 8002 --max-model-len 4096 --max-logprobs 20
+
+# in another terminal: the server answers when this prints the model id
+curl -s http://localhost:8002/v1/models
+```
+
+Then connect it to the app:
+
+1. **Development seed** (`python -m app.seed --reset`): the row *Qwen3.5-4B base (vLLM)* already points at `http://localhost:8002/v1` with model id `Qwen/Qwen3.5-4B`. Nothing to add.
+2. **Production seed or Docker** (no model rows): **Admin → Models → Add model**, provider `vllm`, base URL `http://localhost:8002/v1` (from the Docker container on Docker Desktop: `http://host.docker.internal:8002/v1`), model id `Qwen/Qwen3.5-4B`, *supports logprobs* on.
+3. Press **Test** on the row, then put it first in the **Live order**.
+
+The model weights take 8.56 GiB of GPU memory at full 16-bit precision. If the model server runs on another machine, use that machine's address in the base URL. Flags differ between vLLM versions: [`docs/vllm.md`](docs/vllm.md) explains each one, how to turn off Qwen's thinking mode, and how to serve gemma-4-E4B.
 
 ### Use the real model
 
@@ -364,7 +419,8 @@ backend/            FastAPI app: routers, pipeline, checks, confidence, LLM prov
 frontend/           Next.js app: staff workspace, admin console, shared components
 data/               download target for the train and validation splits (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
-docs/               mvp-update.md (one page: works / not yet / next), statistics.md and results/ (test results),
+docs/               mvp-result.md and .pdf (the test result), mvp-update.md (one page: works / not yet / next),
+                    statistics.md and results/ (every test run),
                     failure-modes.md, failure-case-mixed-issue.md, api-contract.md, vllm.md,
                     prompts/ (the earlier system prompts, kept for the failure case)
 scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows),
@@ -389,7 +445,7 @@ How the splits are used:
 | --- | --- | --- | --- |
 | **train** | 900 | develop the system prompt; fine-tune a LoRA adapter | prompt work done; **the fine-tune is not done yet** |
 | **val** | 100 | score a prompt before a test batch; calibrate the threshold and pick checkpoints | used for prompts; threshold not recalibrated |
-| **test** | 200 | the locked set that batches run on | in this repository; run six times so far, see [Results](#results) |
+| **test** | 200 | the locked set that batches run on | in this repository; run about ten times so far, see [Results](#results) |
 
 **The locked test split is in the repository:** [`backend/app/seed_data/test.jsonl`](backend/app/seed_data/test.jsonl). Its SHA-256 is fixed in [`backend/app/services/dataset.py`](backend/app/services/dataset.py), and a batch refuses a file that does not match, so the test set cannot change without a visible commit. [`scripts/eval_prompt.py`](scripts/eval_prompt.py), the tool for prompt work, accepts only the train and validation splits.
 
@@ -480,14 +536,18 @@ Done:
 - [x] End-to-end pipeline with checks, routing, escalation and human approval
 - [x] Review screen, team queues, Telegram bot intake, admin console
 - [x] Live model order with fallback; batches in the real queues with cost and a human-edit metric to compare models
-- [x] Prompt-only results on the test split for Qwen3.5-4B (91.5% category accuracy, 151 of 200 routed) and gemma-4-E4B (94.0%, 164 routed): [statistics](docs/statistics.md)
+- [x] Prompt-only results on the test split with the current prompt: gemma-4-E4B 92.5% category accuracy and 175 of 200 routed, Qwen3.5-4B 86.0% and 123 routed ([MVP result](docs/mvp-result.md))
 
-Next:
+Next, in this order (see [What is next](#what-is-next)):
 
-- [ ] **Train the model:** fine-tune a LoRA adapter on the 900 training tickets of the Hugging Face dataset, then pick the checkpoint and recalibrate the threshold on the validation split
+- [ ] **1. Finish the test with people:** agents and team members review the 400 batch tickets, so the edit size per model's draft is measured
+- [ ] **2. Train Qwen3.5-4B:** fine-tune a LoRA adapter on the 900 training tickets of the Hugging Face dataset, pick the checkpoint and the threshold on the validation split, and run the same test
+- [ ] **3. Compare all results with Claude Sonnet 5.5** through the Claude API
+
+Later:
+
 - [ ] A new locked test set that includes messages written by people in Iraqi dialect
-- [ ] Final comparison on that set, run once: prompt-only vs fine-tuned vs cloud, with 95% intervals
-- [ ] Catch unclear tickets (3 of 12 today)
+- [ ] Catch unclear tickets (1 of 12 today)
 - [ ] A way to route tickets without a GPU; retry on rate limits for the AI team member
 - [ ] Stretch: weekly pattern report; GRPO/DAPO with code-computed rewards
 
@@ -497,14 +557,15 @@ Everything that was used, and what for. Nothing in this list was fine-tuned: **n
 
 | item | use |
 | --- | --- |
-| **gemma-4-E4B** (Google, open weights; a 4-bit QAT build of gemma-4-E4B-it), served with vLLM on our own GPU | the live triage model, prompt only. Test batches 2 to 4 and all current real tickets |
-| **Qwen3.5-4B** (open weights, Apache 2.0), served with vLLM | the first baseline, prompt only (test batches `test1` and 1); second in the seeded live order |
-| LoRA adapter for the triage model | **planned, not trained.** Earlier versions of this README and the seed listed "Qwen3.5-4B + LoRA" as the live model; that adapter never existed |
+| **gemma-4-E4B** (Google DeepMind, open weights): Google's own 4-bit build `google/gemma-4-E4B-it-qat-w4a16-ct` (4-bit weights, 16-bit math, quantization-aware training), served with vLLM on our own GPU | the live triage model, prompt only. Test batches 2 to 5 and 7, and all current real tickets |
+| **Qwen3.5-4B** (Alibaba, open weights, Apache 2.0): the official `Qwen/Qwen3.5-4B`, not quantized (16-bit), served with vLLM on our own GPU | the second model, prompt only (test batches `test1`, 1 and 6); second in the seeded live order. It is the model that will be fine-tuned |
+| LoRA adapter for Qwen3.5-4B | **planned, not trained.** Earlier versions of this README and the seed listed "Qwen3.5-4B + LoRA" as the live model; that adapter never existed |
 | **`qwen/qwen3.8-27b` on the Groq API** (free tier) | the AI team member that reviewed the drafts of one test batch (36 of 166 reviewed, the rest stopped by the rate limit). Synthetic test tickets only |
 | **Claude Opus 5.5** via the Claude API | a disabled model row for a cloud comparison. Not run on any ticket so far |
 | Google Gemini, OpenRouter | supported as providers in the code; not used for any result |
-| **Claude Sonnet 5.5** (Anthropic) | generated the 1,200 synthetic tickets and their gold labels (multi-agent, checked by scripts) |
+| **Claude Sonnet 5.5** (Anthropic) | generated the 1,200 synthetic tickets and their gold labels (multi-agent, checked by scripts). Planned as a comparison model through the Claude API; not run on any ticket yet |
 | **Claude Code** (Anthropic), AI coding assistant | helped write the code, the tests, the prompts, the docs and the plan |
 | Data | [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets): 100% synthetic; names, numbers and references are invented. No real customer data, no real documents. The 5 Telegram messages handled so far were sent during development |
+| Hardware | one NVIDIA RTX 5060 Ti with 16 GB, on our own server; vLLM 0.32.0 |
 | Services | Telegram Bot API (customer channel), Hugging Face (dataset hosting), GitHub Actions and GitHub Packages (CI and the image) |
 | Libraries | FastAPI, SQLModel, Pydantic, openai and anthropic SDKs, Next.js, shadcn/ui, TanStack, Recharts, MDXEditor, PostgreSQL, vLLM, Docker |

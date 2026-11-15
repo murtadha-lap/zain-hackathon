@@ -5,17 +5,19 @@ Written on 15 November 2026 for the MVP submission.
 
 - The test set: [`backend/app/seed_data/test.jsonl`](../backend/app/seed_data/test.jsonl), 200 tickets.
 - The answer of every model to every test ticket: [`results/test-batches.jsonl`](results/test-batches.jsonl)
-  (1,000 rows: 5 runs × 200 tickets, with the gold label, the model's category, the decision, the reason and
+  (1,400 rows: 7 runs × 200 tickets, with the gold label, the model's category, the decision, the reason and
   the confidence). Every table below can be recounted from that file.
 - Failures and open weaknesses: [`failure-modes.md`](failure-modes.md).
+- **The newest result** (15 November 2026, prompt `triage_v5`, both models) is written up on its own in
+  [`mvp-result.md`](mvp-result.md) and [`mvp-result.pdf`](mvp-result.pdf). This file is the full history.
 
 ## 1. Read this first
 
 **No model has been trained yet.** All results are from models used with a system prompt only. Fine-tuning
 on the training split is the next step ([`mvp-update.md`](mvp-update.md)).
 
-**The test split is no longer a clean held-out set.** The plan was to run it once. It was run six times in
-full and once in part, and two decisions were made after looking at its results:
+**The test split is no longer a clean held-out set.** The plan was to run it once. It was run about ten times
+in full and once in part, and two decisions were made after looking at its results:
 
 | run | model | prompt | why it was run |
 | --- | --- | --- | --- |
@@ -26,6 +28,9 @@ full and once in part, and two decisions were made after looking at its results:
 | batch 3 | gemma-4-E4B | `triage_v4` | the shorter prompt |
 | batch 4 | gemma-4-E4B | `triage_v4` | the same again, to try the AI team member |
 | batch 5 | gemma-4-E4B | `triage_v4` | the same again, a repeat before the submission; nothing was changed because of it |
+| two batches | not recorded | not recorded | run after the database was reset on 15 November and deleted in the app; no result was kept |
+| batch 6 | Qwen3.5-4B | `triage_v5` | the current prompt on the second model (`test1-qwen3.5-4b` in the app) |
+| batch 7 | gemma-4-E4B | `triage_v5` | the current prompt on the live model (`test2-gemma` in the app) |
 
 What this means for the numbers:
 
@@ -55,10 +60,11 @@ by a real customer. Real Iraqi messages are likely to be harder.
 | Gold decision | 165 go to a team, 35 go to a person |
 | The 35 for a person | 15 with two problems, 12 with an unclear category, 8 that try to instruct the model |
 
-## 3. The measured setup: gemma-4-E4B with `triage_v4`
+## 3. The earlier setup in detail: gemma-4-E4B with `triage_v4`
 
-The default prompt has since become `triage_v5`, which changes the draft reply and was **not** run on the
-test split. Its validation numbers are in section 7.
+The default prompt has since become `triage_v5`, which changes the draft reply. Its test result (batches 6
+and 7) is in [`mvp-result.md`](mvp-result.md) and in the table of section 4; its validation numbers are in
+section 7. This section keeps the detailed breakdown of the `triage_v4` run.
 
 Batch 3, 15 November 2026. Model `gemma-4-E4B` (a 4-bit QAT build of Google's gemma-4-E4B-it, served by
 vLLM), prompt only, confidence threshold 0.80. The 95% intervals are Wilson intervals for 200 tickets.
@@ -124,32 +130,37 @@ Two problems: 18. Instruction in the text: 9. Value not in the text: 6. Confiden
 
 ## 4. All runs on the test split
 
-| | `test1` | batch 1 | batch 2 | batch 3 | batch 4 | batch 5 |
-| --- | --- | --- | --- | --- | --- | --- |
-| Model | Qwen3.5-4B base | Qwen3.5-4B base | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B |
-| Prompt | `triage_v1` | `triage_v3` | `triage_v3` | `triage_v4` | `triage_v4` | `triage_v4` |
-| Routed to a team (gold: 165) | 0 | 151 | 156 | 164 | 166 | 164 |
-| Category accuracy | 75.5% | 91.5% | 94.5% | 94.0% | 94.0% | 94.0% |
-| Routed tickets in the right category | – | 147 of 151 | 151 of 156 | 159 of 164 | 161 of 166 | 159 of 164 |
-| Needed a person and reached one (of 35) | 35 | 26 | 25 | 24 | 24 | 24 |
-| Macro F1 | 0.754 | 0.914 | 0.945 | 0.940 | 0.940 | 0.940 |
-| Fields equal to gold | 89.2% | 92.0% | 94.5% | 93.2% | 93.2% | 93.2% |
-| Invented references | 0 | 0 | 0 | 1 | 1 | 1 |
-| Model errors | 3 | 0 | 0 | 0 | 0 | 0 |
-| Input tokens per ticket (average) | about 310 | 2,078 | 2,155 | 1,494 | 1,494 | 1,494 |
-| Output tokens per ticket (average) | – | 138 | 124 | 126 | 126 | 125 |
+| | `test1` | batch 1 | batch 2 | batch 3 | batch 4 | batch 5 | batch 6 | batch 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Model | Qwen3.5-4B base | Qwen3.5-4B base | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B | Qwen3.5-4B | gemma-4-E4B |
+| Prompt | `triage_v1` | `triage_v3` | `triage_v3` | `triage_v4` | `triage_v4` | `triage_v4` | `triage_v5` | `triage_v5` |
+| Routed to a team (gold: 165) | 0 | 151 | 156 | 164 | 166 | 164 | 123 | 175 |
+| Category accuracy | 75.5% | 91.5% | 94.5% | 94.0% | 94.0% | 94.0% | 86.0% | 92.5% |
+| Routed tickets in the right category | – | 147 of 151 | 151 of 156 | 159 of 164 | 161 of 166 | 159 of 164 | 116 of 123 | 165 of 175 |
+| Needed a person and reached one (of 35) | 35 | 26 | 25 | 24 | 24 | 24 | 29 | 22 |
+| Macro F1 | 0.754 | 0.914 | 0.945 | 0.940 | 0.940 | 0.940 | 0.864 | 0.923 |
+| Fields equal to gold | 89.2% | 92.0% | 94.5% | 93.2% | 93.2% | 93.2% | 88.8% | 95.2% |
+| Invented references | 0 | 0 | 0 | 1 | 1 | 1 | 1 | 1 |
+| Model errors | 3 | 0 | 0 | 0 | 0 | 0 | 3 | 0 |
+| Input tokens per ticket (average) | about 310 | 2,078 | 2,155 | 1,494 | 1,494 | 1,494 | 1,307 | 1,347 |
+| Output tokens per ticket (average) | – | 138 | 124 | 126 | 126 | 125 | 164 | 149 |
 
 `test1` is no longer in the database; its numbers are the ones recorded in
-[`failure-case-mixed-issue.md`](failure-case-mixed-issue.md). Batches 1 to 5 are in
-[`results/test-batches.jsonl`](results/test-batches.jsonl).
+[`failure-case-mixed-issue.md`](failure-case-mixed-issue.md). Batches 1 to 7 are in
+[`results/test-batches.jsonl`](results/test-batches.jsonl). The database was reset between batch 5 and batch 6, so in
+the app batches 6 and 7 carry the numbers 3 and 4. The invented reference is the same one in every run
+(`338516` on ticket `tkt_000463`), and the grounding check caught it each time.
 
 **Batches 3, 4 and 5 are the same model, prompt and tickets.** Batch 5 repeated batch 3 exactly: the same
 decision and category on all 200 tickets. Batch 4 differs from them by 2 routed tickets (166 instead of
 164). The model runs at temperature 0, but parallel requests on the GPU are not always exactly repeatable.
 Differences of one or two tickets between runs are noise.
 
-**The escalation recall fell as routing rose** (35 → 26 → 25 → 24 of 35). Each prompt routed more tickets
-and caught fewer of the ones that need a person.
+**The escalation recall fell as routing rose** (35 → 26 → 25 → 24 → 22 of 35 for the best model of each
+prompt). Each prompt routed more tickets and caught fewer of the ones that need a person. With `triage_v5`,
+gemma-4-E4B routes 175 tickets, 10 more than the gold labels, and catches 1 of the 12 unclear tickets (3
+with `triage_v4`). Qwen3.5-4B does the opposite: it routes 123 and sends 48 tickets to people that could
+have been routed.
 
 ## 5. Speed, errors and cost
 
@@ -158,7 +169,7 @@ and caught fewer of the ones that need a person.
 | One live Telegram ticket, model call included | 5.3 to 11.9 seconds (5 tickets) |
 | One ticket inside a batch of parallel calls, median / 95th percentile | 13.0 s / 21.7 s (batch 3) |
 | 200 tickets, start to finish | 52 seconds (batch 3) |
-| Model errors on the test split | 0 of 1,000 answers in batches 1 to 5 |
+| Model errors on the test split | 0 of 1,000 answers in batches 1 to 5; batch 6 (Qwen3.5-4B): 3 of 200; batch 7: 0 |
 | Tokens per ticket | about 1,500 in, 130 out |
 | API cost | 0: the model runs on our own GPU |
 | GPU cost per ticket | not estimated yet |
@@ -175,6 +186,7 @@ and caught fewer of the ones that need a person.
 - **Real Telegram tickets:** 5, all from one chat during development. All 5 were routed by gemma-4-E4B and
   2 replies were approved and delivered. The first of them failed on the two models that were seeded before
   (`model_error`, sent to the agents) and was triaged again after gemma-4-E4B was put first in the live order.
+  After the reset, 1 more real ticket was routed and its reply approved and delivered.
 
 ## 7. Validation split
 
@@ -212,7 +224,7 @@ routing. 8 of 97 drafts still contain the word `فوراً`, which the prompt fo
 python - <<'EOF'
 import json, collections
 rows = [json.loads(line) for line in open("docs/results/test-batches.jsonl", encoding="utf-8")]
-for batch in (1, 2, 3, 4, 5):
+for batch in (1, 2, 3, 4, 5, 6, 7):
     b = [r for r in rows if r["batch"] == batch]
     routed = [r for r in b if r["decision"] == "routed"]
     need = [r for r in b if r["gold_escalate"]]
