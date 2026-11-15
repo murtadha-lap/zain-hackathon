@@ -5,6 +5,20 @@ release, so write it for the people who deploy the app.
 
 ## [Unreleased]
 
+### Models, test split and documents
+
+- **The sample models are the ones the project runs.** A new development database gets
+  `gemma-4-E4B (vLLM)` as live model 1 (port 8001) and `Qwen3.5-4B base (vLLM)` as live model 2 (now
+  port 8002), both prompt only. The "Qwen3.5-4B + LoRA" row is gone: no adapter has been trained yet.
+  An existing database keeps its model rows.
+- **The locked test split ships with the app** (`backend/app/seed_data/test.jsonl`). Batches no longer
+  download it from Hugging Face, and a file whose SHA-256 is not the locked one is refused. The
+  `DATA_DIR` setting is gone.
+- **New documents:** `docs/mvp-update.md` (what works, what does not yet, what is next),
+  `docs/statistics.md` with the per-ticket results in `docs/results/test-batches.jsonl`, and
+  `docs/failure-modes.md`. The README gained sample inputs, a results section and a complete disclosure
+  table, and says plainly that no model has been fine-tuned yet.
+
 ### Ticket assignment
 
 - **Routed tickets are handed out automatically.** A ticket the model routes to a team goes straight to

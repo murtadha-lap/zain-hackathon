@@ -1,21 +1,19 @@
 """The dataset's locked test split, used by evaluation batches.
 
-Read from data/test.jsonl; downloaded from the Hugging Face dataset the first time it is missing.
+The 200 test tickets ship with the app (app/seed_data/test.jsonl), so a batch needs no download. The file is
+locked: its SHA-256 is fixed below, and a file that does not match is refused. Changing the test split
+therefore takes a visible change to this constant in a commit.
 """
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
-import httpx
-
-from ..config import get_config
-from ..logging_utils import get_logger
 from .upload import UploadError, UploadRow, parse_upload
 
-log = get_logger("dataset")
-
-HF_DATASET = "murtadha-lap/iraqi-wallet-support-tickets"
-TEST_SPLIT_URL = f"https://huggingface.co/datasets/{HF_DATASET}/resolve/main/data/test.jsonl"
+TEST_SPLIT_FILE = Path(__file__).resolve().parent.parent / "seed_data" / "test.jsonl"
+# SHA-256 of the file with LF line endings (.gitattributes keeps *.jsonl as LF in every checkout).
+TEST_SPLIT_SHA256 = "05d616bcfc61aaa815b4a66b1d8b581314e0f0703ad34eaf8bcd9946bc0d761d"
 
 
 class DatasetError(Exception):
@@ -23,27 +21,22 @@ class DatasetError(Exception):
 
 
 def test_split_path() -> Path:
-    return Path(get_config().data_dir) / "test.jsonl"
+    return TEST_SPLIT_FILE
 
 
-def ensure_test_split() -> Path:
-    path = test_split_path()
-    if path.is_file():
-        return path
-    log.info("test split missing, downloading from %s", TEST_SPLIT_URL)
-    try:
-        r = httpx.get(TEST_SPLIT_URL, timeout=60, follow_redirects=True)
-        r.raise_for_status()
-    except httpx.HTTPError as e:
-        raise DatasetError(f"data/test.jsonl is missing and the download from Hugging Face failed: {e}") from e
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(r.content)
-    return path
+def test_split_sha256(data: bytes) -> str:
+    return hashlib.sha256(data.replace(b"\r\n", b"\n")).hexdigest()
 
 
 def load_test_split() -> list[UploadRow]:
-    path = ensure_test_split()
+    path = test_split_path()
     try:
-        return parse_upload(path.name, path.read_bytes())
+        data = path.read_bytes()
+    except OSError as e:
+        raise DatasetError(f"the test split cannot be read ({path}): {e}") from e
+    if path == TEST_SPLIT_FILE and test_split_sha256(data) != TEST_SPLIT_SHA256:
+        raise DatasetError(f"{path.name} is not the locked test split: its checksum differs from TEST_SPLIT_SHA256")
+    try:
+        return parse_upload(path.name, data)
     except UploadError as e:
         raise DatasetError(f"{path}: {e}") from e

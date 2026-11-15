@@ -108,8 +108,8 @@ function NewBatchForm({ onDone }: { onDone: () => void }) {
               Test split{estimate.data ? ` · ${estimate.data.items.toLocaleString()} tickets` : ""}
             </p>
             <p className="text-muted-foreground text-xs">
-              The locked test split of the Hugging Face dataset (<code className="font-mono">data/test.jsonl</code>, downloaded
-              if missing), with gold labels for scoring.
+              The locked test split of the dataset (<code className="font-mono">backend/app/seed_data/test.jsonl</code>,
+              shipped with the app and checked against its checksum), with gold labels for scoring.
             </p>
           </div>
         </div>

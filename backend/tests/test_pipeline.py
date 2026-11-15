@@ -126,17 +126,17 @@ async def test_live_order_falls_back_only_when_a_model_fails(db, monkeypatch):
 
     def provider(cfg):
         calls.append(cfg.name)
-        return Down() if "LoRA" in cfg.name else FakeProvider([VALID])
+        return Down() if "gemma" in cfg.name else FakeProvider([VALID])
 
     monkeypatch.setattr(pipeline, "get_provider", provider)
     with new_session() as s:
         update_settings(s, {"escalate_without_confidence": False})
     outcome = await triage_ticket(_ticket(CLEAR))
-    assert outcome.decision == "routed" and calls == ["Qwen3.5-4B + LoRA (vLLM)", "Qwen3.5-4B base (vLLM)"]
+    assert outcome.decision == "routed" and calls == ["gemma-4-E4B (vLLM)", "Qwen3.5-4B base (vLLM)"]
     with new_session() as s:
         tri = s.get(Triage, outcome.triage_id)
         assert tri.model_name == "Qwen3.5-4B base (vLLM)" and tri.error is None
-        assert tri.fallback_errors[0]["model_name"] == "Qwen3.5-4B + LoRA (vLLM)"
+        assert tri.fallback_errors[0]["model_name"] == "gemma-4-E4B (vLLM)"
         assert "connection refused" in tri.fallback_errors[0]["error"]
 
 
@@ -149,7 +149,7 @@ async def test_low_confidence_is_not_a_failure(db, monkeypatch):
 
     monkeypatch.setattr(pipeline, "get_provider", provider)
     outcome = await triage_ticket(_ticket(CLEAR))
-    assert outcome.escalation_reason == "no_confidence" and calls == ["Qwen3.5-4B + LoRA (vLLM)"]
+    assert outcome.escalation_reason == "no_confidence" and calls == ["gemma-4-E4B (vLLM)"]
 
 
 async def test_every_model_fails_then_model_error(db, monkeypatch):

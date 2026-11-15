@@ -9,7 +9,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
-REPO_DIR = BACKEND_DIR.parent
 
 MIN_SECRET_LENGTH = 32
 # Values that were shipped in example files or old defaults: never accepted as a production secret.
@@ -64,7 +63,6 @@ class AppConfig(BaseSettings):
     # Public origin(s) of the app, comma separated: used for CORS and the cross-site request check.
     frontend_origin: str = "http://localhost:3000"
     log_level: str = "INFO"
-    data_dir: str = str(REPO_DIR / "data")
 
     # Seed at startup. Teams, routing and the triage prompt are always created when missing.
     seed_demo: bool = False           # + the 3 default staff users and 200 example tickets

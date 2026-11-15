@@ -40,6 +40,21 @@ def _login(email: str, password: str) -> int:
         return c.post("/api/auth/login", json={"email": email, "password": password}).status_code
 
 
+def test_the_locked_test_split_is_bundled_and_a_changed_file_is_refused(monkeypatch):
+    from app.services import dataset
+
+    rows = dataset.load_test_split()
+    assert len(rows) == 200 and len({r.external_id for r in rows}) == 200 and all(r.gold for r in rows)
+    # the example tickets come from the train split: none of them is a test ticket
+    assert not {r.external_id for r in rows} & {r["id"] for r in load_demo_rows()}
+    # the same bytes with Windows line endings are the same split; any other content is refused
+    data = dataset.TEST_SPLIT_FILE.read_bytes()
+    assert dataset.test_split_sha256(data.replace(b"\n", b"\r\n")) == dataset.TEST_SPLIT_SHA256
+    monkeypatch.setattr(dataset, "TEST_SPLIT_SHA256", "0" * 64)
+    with pytest.raises(dataset.DatasetError, match="not the locked test split"):
+        dataset.load_test_split()
+
+
 def test_bundled_example_tickets_are_well_formed():
     lines = [line for line in DEMO_TICKETS_FILE.read_text(encoding="utf-8").splitlines() if line.strip()]
     rows = [json.loads(line) for line in lines]

@@ -17,7 +17,24 @@ pip install -U vllm            # pulls a matching torch build
 vllm --version
 ```
 
-## 2. Serve the base model + the LoRA adapter
+## 2. Serve the model
+
+**What the project runs today:** gemma-4-E4B, prompt only. Our server loads a 4-bit QAT build of Google's gemma-4-E4B-it from a local folder and serves it under the name `gemma-4-E4B`, with a 4,096-token context. No model has been fine-tuned yet.
+
+```bash
+vllm serve /path/to/gemma-4-E4B-it-qat-w4a16-ct \
+  --served-model-name gemma-4-E4B \
+  --port 8001 \
+  --max-model-len 4096 \
+  --max-logprobs 20 \
+  --logprobs-mode processed_logprobs
+```
+
+* The model folder, the served name and the context length are the ones our server uses. The two logprobs flags are the ones this guide recommends; check them against your vLLM version.
+* `--served-model-name gemma-4-E4B`: the name requests use. It must be the **model id** of the row in Admin → Models (the seed uses `gemma-4-E4B`).
+* The earlier baseline, Qwen3.5-4B, is served the same way on its own port (`vllm serve Qwen/Qwen3.5-4B --port 8002 ...`); the seed expects it at `http://localhost:8002/v1`.
+
+**Planned: a fine-tuned LoRA adapter.** No adapter exists yet. Once one is trained on the dataset's training split, serve it next to its base model:
 
 ```bash
 vllm serve Qwen/Qwen3.5-4B \
@@ -48,7 +65,7 @@ If you start the server with `--api-key SECRET`, paste `SECRET` into the model's
 curl -s http://localhost:8001/v1/models | python -m json.tool
 
 curl -s http://localhost:8001/v1/chat/completions -H 'Content-Type: application/json' -d '{
-  "model": "zain-triage-lora",
+  "model": "gemma-4-E4B",
   "temperature": 0,
   "max_tokens": 512,
   "logprobs": true,
@@ -94,12 +111,12 @@ Go to Admin, then Models, then Add model:
 | field | value |
 |---|---|
 | provider | `vllm` |
-| name | e.g. `Qwen3.5-4B + LoRA (vLLM)` |
+| name | e.g. `gemma-4-E4B (vLLM)` |
 | base_url | `http://localhost:8001/v1` (the host as seen **from the backend**, with `/v1`) |
-| model_id | the LoRA name (`zain-triage-lora`) or the base name (`Qwen/Qwen3.5-4B`) |
+| model_id | the name the server serves: `gemma-4-E4B`, `Qwen/Qwen3.5-4B`, or later a LoRA name |
 | supports_logprobs | **on** (otherwise confidence is null) |
 | temperature | 0 |
 | max_tokens | 1024 |
 | API key | empty, or the value given to `--api-key` |
 
-The seed already creates both vLLM rows, enabled and in the live order (LoRA first, base second). Press **Test** on one. That calls `POST /api/models/{id}/test`, which runs the full pipeline on a sample ticket without saving it and shows the category, confidence, checks and draft. Once the test passes, set its place in **Live order** (new Telegram tickets try model 1 first and fall back to the next only when one fails), pick it in the ticket re-triage menu, or run a batch with it. To compare the LoRA with the base model, run a batch once per model: each runs over the test split and reports accuracy, macro F1, field exact match, escalation agreement, auto-routed accuracy, escalation recall and latency (local models cost nothing).
+The seed already creates both vLLM rows, enabled and in the live order (gemma-4-E4B first, Qwen3.5-4B second). Press **Test** on one. That calls `POST /api/models/{id}/test`, which runs the full pipeline on a sample ticket without saving it and shows the category, confidence, checks and draft. Once the test passes, set its place in **Live order** (new Telegram tickets try model 1 first and fall back to the next only when one fails), pick it in the ticket re-triage menu, or run a batch with it. To compare the LoRA with the base model, run a batch once per model: each runs over the test split and reports accuracy, macro F1, field exact match, escalation agreement, auto-routed accuracy, escalation recall and latency (local models cost nothing).

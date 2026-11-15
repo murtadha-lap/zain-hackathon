@@ -79,12 +79,11 @@ ENV PATH=/opt/venv/bin:$PATH \
     PORT=3000 \
     APP_ENV=production \
     APP_VERSION=${APP_VERSION} \
-    JWT_SECRET_FILE=/data/jwt_secret \
-    DATA_DIR=/data/dataset
+    JWT_SECRET_FILE=/data/jwt_secret
 
 USER app
 WORKDIR /app
-# /data: the generated JWT secret, the downloaded test split, and the SQLite file when no PostgreSQL is set.
+# /data: the generated JWT secret, and the SQLite file when no PostgreSQL is set.
 VOLUME ["/data"]
 EXPOSE 3000
 

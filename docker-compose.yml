@@ -48,12 +48,14 @@ services:
     ports:
       - "${APP_PORT:-3000}:3000"
     volumes:
-      - appdata:/data   # generated JWT secret, downloaded test split
+      - appdata:/data   # generated JWT secret
 
   vllm:
     profiles: ["gpu"]
     image: vllm/vllm-openai:v0.11.0
-    # Base model + the fine-tuned LoRA adapter, both served on one port.
+    # Optional, and not what the project runs today: the live model is gemma-4-E4B, prompt only (docs/vllm.md).
+    # This profile is for the planned fine-tune: the Qwen3.5-4B base model + a LoRA adapter on one port.
+    # No adapter has been trained yet, so it only starts once ./adapters/zain-triage-lora exists.
     # Each --lora-modules name becomes a model id you register in Admin → Models,
     # with base URL http://vllm:8001/v1 (the app container reaches it by service name).
     command: >

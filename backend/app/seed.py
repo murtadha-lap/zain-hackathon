@@ -7,7 +7,7 @@
 What is seeded depends on APP_ENV:
 
     development   the 3 default users plus one more agent and a member for every team, and three sample
-                  model rows (two local vLLM models and a disabled Claude row)
+                  model rows (two local vLLM models, prompt only, and a disabled Claude row)
     production    the 3 default users only. No model rows, no Telegram bot token and no other settings:
                   an admin adds those in the app. Only the triage prompt is stored.
 
@@ -36,14 +36,18 @@ from .services.upload import _parse_dt
 DEMO_TICKETS_FILE = Path(__file__).resolve().parent / "seed_data" / "demo_tickets.jsonl"
 DEMO_TICKETS = 200
 
-# Live fallback order: LoRA first, base model second. Claude is off until an API key is set.
+# The 200 locked test tickets that batches run on are bundled next to the demo tickets (seed_data/test.jsonl);
+# services/dataset.py reads them and checks their SHA-256.
+
+# Live fallback order: gemma-4-E4B first (the model the project runs on), Qwen3.5-4B second. Both are used
+# prompt only: no model was fine-tuned yet. Claude is off until an API key is set.
 SEED_MODELS = [
-    dict(name="Qwen3.5-4B + LoRA (vLLM)", provider="vllm", model_id="zain-triage-lora", base_url="http://localhost:8001/v1",
+    dict(name="gemma-4-E4B (vLLM)", provider="vllm", model_id="gemma-4-E4B", base_url="http://localhost:8001/v1",
          supports_logprobs=True, enabled=True, live_priority=1, temperature=0, max_tokens=1024, timeout_s=60,
-         notes="Fine-tuned LoRA adapter served by vLLM (see docs/vllm.md)."),
-    dict(name="Qwen3.5-4B base (vLLM)", provider="vllm", model_id="Qwen/Qwen3.5-4B", base_url="http://localhost:8001/v1",
+         notes="The live model, prompt only (no fine-tuning). Served by vLLM (see docs/vllm.md)."),
+    dict(name="Qwen3.5-4B base (vLLM)", provider="vllm", model_id="Qwen/Qwen3.5-4B", base_url="http://localhost:8002/v1",
          supports_logprobs=True, enabled=True, live_priority=2, temperature=0, max_tokens=1024, timeout_s=60,
-         notes="Base model without the adapter: the live fallback when the LoRA fails."),
+         notes="The earlier baseline, prompt only: the live fallback when model 1 fails. Its own vLLM server."),
     dict(name="Claude Opus 5.5 (cloud)", provider="anthropic", model_id="claude-opus-5-5", api_key_env="ANTHROPIC_API_KEY",
          supports_logprobs=False, enabled=False, effort="low", use_fallbacks=True, max_tokens=2048, timeout_s=120,
          price_in_per_mtok=4.0, price_out_per_mtok=20.0,

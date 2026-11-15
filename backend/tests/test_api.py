@@ -2,7 +2,6 @@ import asyncio
 import itertools
 import json
 import time
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,9 +19,7 @@ from app.services import telegram as tg
 from app.services.batches import model_problem as real_model_problem  # captured before the conftest patch
 from app.services.pipeline import auto_triage_ticket
 
-REPO = Path(__file__).resolve().parent.parent.parent
-
-ADMIN = ("admin@zain.local", "Admin123!")
+ADMIN =("admin@zain.local", "Admin123!")
 AGENT = ("agent@zain.local", "Agent123!")
 TRANSFERS = ("transfers@zain.local", "Team123!")
 SECURITY = ("security@zain.local", "Team123!")
@@ -239,14 +236,11 @@ def test_admin_crud_and_model_test(client, login):
 
 
 def _small_test_split(tmp_path, monkeypatch, n: int = 12) -> None:
-    """Point the batch dataset at the first n rows of the real test split (skip when it isn't downloaded)."""
+    """Point the batch dataset at the first n rows of the real test split (bundled in app/seed_data)."""
     from app.services import dataset
 
-    src = REPO / "data" / "test.jsonl"
-    if not src.is_file():
-        pytest.skip("dataset not downloaded (see README: Dataset)")
     small = tmp_path / "test.jsonl"
-    small.write_text("\n".join(src.read_text(encoding="utf-8").splitlines()[:n]), encoding="utf-8")
+    small.write_text("\n".join(dataset.TEST_SPLIT_FILE.read_text(encoding="utf-8").splitlines()[:n]), encoding="utf-8")
     monkeypatch.setattr(dataset, "test_split_path", lambda: small)
 
 

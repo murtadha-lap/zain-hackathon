@@ -68,7 +68,6 @@ At startup the server also creates the tables and seeds the teams, routing and p
 | `SEED_DEMO` | false | add the staff users and the 200 example tickets at startup |
 | `SEED_MODELS` | on in development | add the 3 sample model rows |
 | `LOG_LEVEL` | INFO | |
-| `DATA_DIR` | `<repo>/data` | where `test.jsonl` for batches is read from (downloaded when missing) |
 | `ANTHROPIC_API_KEY`, ... | | Optional. Keys are pasted into Admin → Models and stored encrypted (`app/llm/keys.py`, key derived from `JWT_SECRET`); a model with no saved key reads the variable named in `api_key_env`, or the provider's usual one |
 
 Runtime settings are stored in the `settings` table and edited with `PUT /api/settings` (admin). They are `confidence_threshold` (0.80), `prompt_version` (`triage_v4`, a label recorded on each triage), `system_prompt` (the prompt text; the default is `app/prompts/triage_v4.txt`), `escalate_without_confidence` (true), `auto_triage` (true), `allow_cloud_for_live_tickets` (false), `max_retries` (1) and `batch_concurrency` (8).
@@ -100,7 +99,7 @@ Runtime settings are stored in the `settings` table and edited with `PUT /api/se
 
 **Cloud guard.** A cloud model (anthropic or openai_compatible) only processes live tickets when `allow_cloud_for_live_tickets` is on: in the live order it is skipped, and re-triage with it returns 400. Batches use synthetic test-split rows, so cloud models are always allowed there.
 
-To serve the local Qwen models and register them in the admin UI, see [`../docs/vllm.md`](../docs/vllm.md).
+To serve the local models and register them in the admin UI, see [`../docs/vllm.md`](../docs/vllm.md).
 
 ## Pipeline (`app/services/pipeline.py`)
 
@@ -112,7 +111,7 @@ To serve the local Qwen models and register them in the admin UI, see [`../docs/
 6. Route the ticket to the team from the routing table, with priority = max(model priority, rule default). Or escalate it with the first failing reason, in this order: model_error, instruction_in_text, mixed_issue, ambiguous_category, grounding_failed, no_confidence, low_confidence.
 7. Store everything in `triages`. Server logs get one line per triage, with phone numbers masked (`logging_utils.py`).
 
-Batches (`services/batches.py`) run one chosen model over the test split (`services/dataset.py`: `data/test.jsonl`, downloaded from Hugging Face when missing). Each row becomes a real ticket (`is_synthetic`, tagged with `batch_id`) triaged by that model only and routed or escalated into the real queues, where people finish it; the triage is tagged with the batch too, so the batch's own numbers ignore later re-triages. Before creating tickets the batch checks the model can run (`model_problem`: vLLM reachable, API key set). Batches run in-process with asyncio and `Semaphore(batch_concurrency)`, and their counters update live. Cost = API token usage × the model's price (`services/pricing.py`; local vLLM is free). The batch also stores tokens, latency p50/p95 and an evaluation: auto-routed accuracy, escalation recall, accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions. People's work is measured by `services/review_stats.py`: each approve decision stores `edit_ratio` (difflib, 0 = AI draft sent as is, 1 = rewritten) and the `model_name` whose draft was approved; relabels store the model too. Batches, the scoped dashboard (`/api/stats/overview?source=live|batch&batch_id=`) and the model comparison are built from these.
+Batches (`services/batches.py`) run one chosen model over the test split (`services/dataset.py`: `app/seed_data/test.jsonl`, shipped with the app and refused when its SHA-256 is not the locked one). Each row becomes a real ticket (`is_synthetic`, tagged with `batch_id`) triaged by that model only and routed or escalated into the real queues, where people finish it; the triage is tagged with the batch too, so the batch's own numbers ignore later re-triages. Before creating tickets the batch checks the model can run (`model_problem`: vLLM reachable, API key set). Batches run in-process with asyncio and `Semaphore(batch_concurrency)`, and their counters update live. Cost = API token usage × the model's price (`services/pricing.py`; local vLLM is free). The batch also stores tokens, latency p50/p95 and an evaluation: auto-routed accuracy, escalation recall, accuracy, macro F1, per-category P/R/F1, field exact match, invented refs, escalation agreement and top confusions. People's work is measured by `services/review_stats.py`: each approve decision stores `edit_ratio` (difflib, 0 = AI draft sent as is, 1 = rewritten) and the `model_name` whose draft was approved; relabels store the model too. Batches, the scoped dashboard (`/api/stats/overview?source=live|batch&batch_id=`) and the model comparison are built from these.
 
 ## Layout
 
