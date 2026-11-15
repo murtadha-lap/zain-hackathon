@@ -83,6 +83,9 @@ release, so write it for the people who deploy the app.
 
 ### Running without Docker
 
+- **`start.bat -Production` runs the app in production mode without Docker**: the backend with
+  `APP_ENV=production` (no demo logins, no sample models, no API docs) and a built frontend
+  (`next build`, then `next start`). The README has the matching seed command.
 - **`start.bat` and `stop.bat` (Windows)** run the backend and the frontend in the background, so the
   app keeps running after the terminal window is closed. Logs go to `.run\`.
 

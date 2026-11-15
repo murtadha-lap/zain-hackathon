@@ -122,7 +122,19 @@ pnpm install
 pnpm dev                               # or: pnpm build; pnpm start
 ```
 
-**Windows: keep it running in the background.** A server started in a terminal stops when that terminal is closed. After the one-time setup above (venv, `pip install`, seed, `pnpm install`), double-click [`start.bat`](start.bat) instead of the two terminals: it starts both servers in hidden consoles, waits until they answer and opens the app. The window can then be closed. [`stop.bat`](stop.bat) stops them; their output is in `.runackend.log` and `.runrontend.log`. After a reboot, run `start.bat` again.
+**Windows: keep it running in the background.** A server started in a terminal stops when that terminal is closed. After the one-time setup above (venv, `pip install`, seed, `pnpm install`), double-click [`start.bat`](start.bat) instead of the two terminals: it starts both servers in hidden consoles, waits until they answer and opens the app. The window can then be closed. [`stop.bat`](stop.bat) stops them; their output is in `.run\backend.log` and `.run\frontend.log`. After a reboot, run `start.bat` again.
+
+**Run it as production, still without Docker.** `start.bat -Production` runs the app the way the Docker image does: the backend with `APP_ENV=production` (no demo logins, no sample models, no API docs) and a built frontend (`next build`, then `next start`). Seed a production database first, in the same mode:
+
+```powershell
+cd backend
+$env:APP_ENV = "production"; $env:JWT_SECRET_FILE = ".jwt_secret"
+python -m app.seed --reset --demo      # 3 users with random passwords, printed once; 200 example tickets
+cd ..
+.\start.bat -Production
+```
+
+The session cookie is not marked `Secure` in this mode, because `http://localhost` is not HTTPS. A production database has no model rows: add one in **Admin → Models** and put it in the live order. `stop.bat` stops it; plain `start.bat` starts the development mode again.
 
 Open <http://localhost:3000>. In development the login page has three demo cards (Admin, Agent, Team): one click signs you in. (The Docker image never shows them and never uses these passwords, see [Run with Docker](#run-with-docker).) The seeded development accounts:
 
@@ -355,7 +367,7 @@ docs/               mvp-update.md (one page: works / not yet / next), statistics
                     prompts/ (the earlier system prompts, kept for the failure case)
 scripts/            smoke_test.py (checks a running deployment through its public URL), app.ps1 (start / stop on Windows),
                     eval_prompt.py (scores a system prompt on the train or validation split)
-start.bat stop.bat  run the app in the background on Windows, without Docker
+start.bat stop.bat  run the app in the background on Windows, without Docker (start.bat -Production: production mode)
 Dockerfile          one image: Next.js UI + FastAPI backend (multi-stage)
 docker/             entrypoint.sh (starts both processes)
 docker-compose.yml  the app image + PostgreSQL (+ vLLM with --profile gpu), configured by .env.docker
