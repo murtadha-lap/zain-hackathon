@@ -37,7 +37,7 @@ The models are open weights served on our own GPU (one RTX 5060 Ti, 16 GB). Cust
 - [One-page update](docs/mvp-update.md): what works, what does not work yet, what is next
 - [MVP result](docs/mvp-result.md) ([PDF](docs/mvp-result.pdf)): gemma-4-E4B 92.5% category accuracy and 175 of 200 tickets routed; Qwen3.5-4B 86.0% and 123
 - [Statistics](docs/statistics.md): every test run and the limits of the numbers
-- What is next: people finish the test (reply edits), Qwen3.5-4B is trained and tested, all results are compared with Claude Sonnet 5.5
+- What is next: the test is finished by people or by an AI agent as the judge (reply edits), Qwen3.5-4B is trained and tested, all results are compared with Claude Sonnet 5.5
 - [Errors and failures](docs/failure-modes.md)
 
 ## Stack

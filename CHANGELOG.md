@@ -19,7 +19,7 @@ release, so write it for the people who deploy the app.
   `docs/failure-modes.md`. The README gained sample inputs, a results section and a complete disclosure
   table, and says plainly that no model has been fine-tuned yet.
 - **`docs/mvp-result.md` and `docs/mvp-result.pdf`:** the test result of the system as submitted, for
-  both models, with what is next: people finish the test, Qwen3.5-4B is trained, and all results are
+  both models, with what is next: people or an AI judge finish the test, Qwen3.5-4B is trained, and all results are
   compared with Claude Sonnet 5.5.
 
 ### Live updates

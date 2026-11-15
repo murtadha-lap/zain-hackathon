@@ -10,7 +10,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 >
 > - **[Sovereign AI and data security](#sovereign-ai-and-data-security):** the models run on our own GPU, and customer text does not leave the server.
 > - **[MVP result](docs/mvp-result.md)** ([PDF](docs/mvp-result.pdf)): the test result of the system as submitted.
-> - **[What is next](#what-is-next):** people finish the test, Qwen3.5-4B is trained and tested, everything is compared with Claude Sonnet 5.5.
+> - **[What is next](#what-is-next):** the test is finished by people or by an AI agent as the judge, Qwen3.5-4B is trained and tested, everything is compared with Claude Sonnet 5.5.
 > - **[One-page update](docs/mvp-update.md):** what works, what does not work yet, what is next.
 > - **[Statistics](docs/statistics.md):** every test result, and how far it can be trusted.
 > - **[Errors and failures](docs/failure-modes.md):** how the system fails and what is still weak.
@@ -38,9 +38,11 @@ The MVP runs end to end with models that are used prompt only. Three steps come 
 
 | | step | what it gives |
 | --- | --- | --- |
-| **1** | **Finish the test with people.** Agents and team members work through the 400 tickets of the two test batches in the queues: fix labels, edit the draft reply, approve. | The number we do not have yet: how much of each model's draft a person must change before it can be sent. |
+| **1** | **Finish the test, with people or with an AI agent as the judge.** The 400 tickets of the two test batches wait in the queues. *People:* agents and team members fix labels, edit the draft reply and approve. *AI judge:* **Admin → Batches → Review with AI** gives the routed tickets to a second model that works like a team member: it sends each draft as it is or corrects it, and approves. | The number we do not have yet: how much of each model's draft must be changed before it can be sent. |
 | **2** | **Train Qwen3.5-4B and test it.** Fine-tune a LoRA adapter on the 900 training tickets of [our Hugging Face dataset](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets), choose the checkpoint and the confidence threshold on the validation split, then run the same test. | Whether training fixes the weak points of the prompt-only models: unclear tickets and tickets that should reach a person. |
 | **3** | **Compare all results with Claude Sonnet 5.5** through the Claude API on the same synthetic test tickets (no customer text goes to the cloud). | One table: prompt-only gemma-4-E4B, prompt-only Qwen3.5-4B, trained Qwen3.5-4B, Claude Sonnet 5.5. Claude Sonnet 5.5 also generated the dataset, so its score shows the ceiling and is not a fair competitor. |
+
+About the AI judge in step 1: it is built and runs only on synthetic batch tickets, never on a real customer's. It covers the 298 routed tickets; the 102 escalated ones still need a person, because they are the tickets the system refuses to decide alone. Use a judge that is not the model that wrote the drafts (Qwen3.5-4B judges gemma-4-E4B and the other way round, or a cloud model on these synthetic tickets), otherwise a model marks its own work. It is faster than people and weaker as evidence, so its numbers are reported separately from people's.
 
 None of the three is done yet. After them: a new locked test set with messages written by people, because the current one has been used too often ([statistics](docs/statistics.md)).
 
@@ -540,7 +542,7 @@ Done:
 
 Next, in this order (see [What is next](#what-is-next)):
 
-- [ ] **1. Finish the test with people:** agents and team members review the 400 batch tickets, so the edit size per model's draft is measured
+- [ ] **1. Finish the test, with people or with an AI agent as the judge:** the 400 batch tickets are reviewed (by agents and team members, or by a second model through *Review with AI*), so the edit size per model's draft is measured
 - [ ] **2. Train Qwen3.5-4B:** fine-tune a LoRA adapter on the 900 training tickets of the Hugging Face dataset, pick the checkpoint and the threshold on the validation split, and run the same test
 - [ ] **3. Compare all results with Claude Sonnet 5.5** through the Claude API
 

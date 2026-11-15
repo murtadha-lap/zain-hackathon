@@ -104,9 +104,13 @@ written out in [`statistics.md`](statistics.md), section 1.
 
 Three steps, in this order.
 
-**1. Finish the test with people.** Agents and team members work through the 400 tickets of the two test
-batches in the queues: fix labels, edit the draft, approve. This measures how much of each model's draft a
-person has to change, which no number above shows.
+**1. Finish the test, with people or with an AI agent as the judge.** The 400 tickets of the two test
+batches wait in the queues. People: agents and team members fix labels, edit the draft and approve. AI
+judge: *Review with AI* on a batch gives its routed tickets to a second model that sends each draft as it is
+or corrects it. Either way this measures how much of each model's draft has to be changed, which no number
+above shows. The AI judge has limits: it covers the 298 routed tickets and not the 102 escalated ones, it
+must not be the model that wrote the drafts, a free cloud tier stopped it once (section 3), and its
+verdict is weaker evidence than a person's.
 
 **2. Train Qwen3.5-4B and test it.** Fine-tune the model on the training split of the dataset we built,
 [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets)

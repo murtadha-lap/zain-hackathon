@@ -157,9 +157,14 @@ The full history of all runs, with every ticket's result, is in [`statistics.md`
 
 ## What is next
 
-1. **Finish this test with people.** Agents and team members work through the 400 tickets of the two
-   batches in the queues: fix labels, edit the draft, approve. That gives the number we do not have yet:
-   how much of each model's draft a person has to change before it can be sent.
+1. **Finish this test, with people or with an AI agent as the judge.** The 400 tickets of the two batches
+   wait in the queues. People: agents and team members fix labels, edit the draft and approve. AI judge:
+   the app can give a batch's routed tickets to a second model that works like a team member (Admin →
+   Batches → Review with AI): it sends each draft as it is or corrects it. Both give the number we do not
+   have yet: how much of each model's draft has to be changed before it can be sent. The AI judge runs on
+   synthetic test tickets only, covers the 298 routed tickets (the 102 escalated ones still need a person),
+   and must be a different model from the one that wrote the drafts. It is faster than people and weaker as
+   evidence.
 2. **Train Qwen3.5-4B.** Fine-tune a LoRA adapter on the 900 training tickets of our Hugging Face dataset
    ([murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets)),
    pick the checkpoint and set the confidence threshold on the validation split, then run this same test

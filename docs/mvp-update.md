@@ -44,8 +44,9 @@
 
 ## What is next
 
-1. **Finish the test with people**: agents and team members review the 400 batch tickets (fix labels, edit
-   the draft, approve), which measures how much of each model's draft has to be changed.
+1. **Finish the test, with people or with an AI agent as the judge**: the 400 batch tickets are reviewed
+   (fix labels, edit the draft, approve), which measures how much of each model's draft has to be changed.
+   The AI judge is built (*Review with AI* on a batch); it covers routed tickets and synthetic data only.
 2. **Train Qwen3.5-4B and test it**: fine-tune a LoRA adapter on the 900 training tickets of our Hugging Face
    dataset, pick the checkpoint and the confidence threshold on the validation split, run the same test.
 3. **Compare all results with Claude Sonnet 5.5** through the Claude API, in one table, on synthetic test
