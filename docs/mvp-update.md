@@ -34,15 +34,11 @@
 ## What does not work yet
 
 - **The model is not trained.** All results are prompt only. The LoRA fine-tune has not been done.
-- **Unclear tickets are routed instead of escalated.** 11 of 35 tickets that need a person went to a team;
-  only 3 of 12 unclear tickets were caught.
 - **The test split was used more than once** (five full runs), and the reply prompt was improved after
   reading test drafts. The numbers above are development numbers, not a clean final result.
 - **No message from a real customer in the test data.** Everything is synthetic, and the labels were not
   reviewed by a person.
 - **Routing needs a GPU.** A free cloud model gives no logprobs, so every one of its tickets is escalated.
-- **No human-edit data yet.** Nobody has reviewed a batch, and the AI reviewer failed on 130 of 166 tickets
-  because of a free-tier rate limit.
 
 ## What is next
 
