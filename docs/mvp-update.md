@@ -34,7 +34,7 @@
 ## What does not work yet
 
 - **The model is not trained.** All results are prompt only. The LoRA fine-tune has not been done.
-- **The test split was used more than once** (five full runs), and the reply prompt was improved after
+- **The test split was used more than once** (six full runs), and the reply prompt was improved after
   reading test drafts. The numbers above are development numbers, not a clean final result.
 - **No message from a real customer in the test data.** Everything is synthetic, and the labels were not
   reviewed by a person.

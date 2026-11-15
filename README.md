@@ -164,7 +164,7 @@ First results on the 200 locked test tickets, gemma-4-E4B with the default promp
 Read these with three limits in mind. All of them are written out in [`docs/statistics.md`](docs/statistics.md):
 
 - **The weak number.** 11 of the 35 tickets that should reach a person were routed to a team instead. Unclear tickets are the weakest: 3 of 12 were caught. A team member still approves every reply, so nothing wrong is sent, but those tickets skip the agent.
-- **The test split was run five times, not once**, and the reply part of the prompt was improved after reading test drafts. These are development numbers, not a clean held-out result.
+- **The test split was run six times, not once**, and the reply part of the prompt was improved after reading test drafts. These are development numbers, not a clean held-out result.
 - **The data is synthetic** and its labels were not reviewed by a person. No message written by a real customer has been tested yet.
 
 ## Models
@@ -375,7 +375,7 @@ How the splits are used:
 | --- | --- | --- | --- |
 | **train** | 900 | develop the system prompt; fine-tune a LoRA adapter | prompt work done; **the fine-tune is not done yet** |
 | **val** | 100 | score a prompt before a test batch; calibrate the threshold and pick checkpoints | used for prompts; threshold not recalibrated |
-| **test** | 200 | the locked set that batches run on | in this repository; run five times so far, see [Results](#results) |
+| **test** | 200 | the locked set that batches run on | in this repository; run six times so far, see [Results](#results) |
 
 **The locked test split is in the repository:** [`backend/app/seed_data/test.jsonl`](backend/app/seed_data/test.jsonl). Its SHA-256 is fixed in [`backend/app/services/dataset.py`](backend/app/services/dataset.py), and a batch refuses a file that does not match, so the test set cannot change without a visible commit. [`scripts/eval_prompt.py`](scripts/eval_prompt.py), the tool for prompt work, accepts only the train and validation splits.
 

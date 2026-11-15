@@ -22,7 +22,7 @@ So the system is built to fail in one direction: more tickets for people, never 
 | Category is unclear | the model's ambiguous flag, or confidence below 0.80 | ticket to an agent | **3 of 12 caught**: the weakest point, see section 4 |
 | Model is confidently wrong | confidence from token logprobs against the threshold | below the threshold: ticket to an agent | 5 of 164 routed tickets had a wrong category |
 | Model gives no confidence (cloud model without logprobs) | confidence is missing | ticket to an agent (`no_confidence`) | by design: every ticket of such a model is escalated |
-| Invalid JSON | schema-constrained decoding, then Pydantic validation | one retry, then ticket to an agent (`model_error`) | 0 of 800 answers in the last four batches |
+| Invalid JSON | schema-constrained decoding, then Pydantic validation | one retry, then ticket to an agent (`model_error`) | 0 of 1,000 answers in the last five batches |
 | Model server down, timeout, refusal | the call fails | the next model of the live order runs; if all fail, ticket to an agent (`model_error`) | happened on a real ticket, see section 3 |
 | Batch started while its model is down | a reachability check before any ticket is created | batch refused with the reason | |
 | Server stops during a batch | unfinished batches are found at the next start | the batch continues; if its model cannot run, it closes as failed | happened once, see section 3 |
@@ -58,7 +58,7 @@ words and 27 of 52 asked for a transaction number the customer had already given
 reply sentence by sentence. `triage_v4` describes the reply by its purpose instead
 ([`failure-case-mixed-issue.md`](failure-case-mixed-issue.md), section 8).
 
-**The test split was used more often than planned.** It was meant to run once and ran five times, and the
+**The test split was used more often than planned.** It was meant to run once and ran six times, and the
 reply rewrite came from reading test drafts. This is a failure of method, not of the software. It is
 written out in [`statistics.md`](statistics.md), section 1.
 

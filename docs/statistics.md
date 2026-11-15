@@ -5,7 +5,7 @@ Written on 15 November 2026 for the MVP submission.
 
 - The test set: [`backend/app/seed_data/test.jsonl`](../backend/app/seed_data/test.jsonl), 200 tickets.
 - The answer of every model to every test ticket: [`results/test-batches.jsonl`](results/test-batches.jsonl)
-  (800 rows: 4 runs × 200 tickets, with the gold label, the model's category, the decision, the reason and
+  (1,000 rows: 5 runs × 200 tickets, with the gold label, the model's category, the decision, the reason and
   the confidence). Every table below can be recounted from that file.
 - Failures and open weaknesses: [`failure-modes.md`](failure-modes.md).
 
@@ -14,7 +14,7 @@ Written on 15 November 2026 for the MVP submission.
 **No model has been trained yet.** All results are from models used with a system prompt only. Fine-tuning
 on the training split is the next step ([`mvp-update.md`](mvp-update.md)).
 
-**The test split is no longer a clean held-out set.** The plan was to run it once. It was run five times in
+**The test split is no longer a clean held-out set.** The plan was to run it once. It was run six times in
 full and once in part, and two decisions were made after looking at its results:
 
 | run | model | prompt | why it was run |
@@ -25,6 +25,7 @@ full and once in part, and two decisions were made after looking at its results:
 | batch 2 | gemma-4-E4B | `triage_v3` | the second model |
 | batch 3 | gemma-4-E4B | `triage_v4` | the shorter prompt |
 | batch 4 | gemma-4-E4B | `triage_v4` | the same again, to try the AI team member |
+| batch 5 | gemma-4-E4B | `triage_v4` | the same again, a repeat before the submission; nothing was changed because of it |
 
 What this means for the numbers:
 
@@ -58,6 +59,7 @@ by a real customer. Real Iraqi messages are likely to be harder.
 
 Batch 3, 15 November 2026. Model `gemma-4-E4B` (a 4-bit QAT build of Google's gemma-4-E4B-it, served by
 vLLM), prompt only, confidence threshold 0.80. The 95% intervals are Wilson intervals for 200 tickets.
+Batch 5, a repeat on the same day, gave the same decision and the same category on all 200 tickets.
 
 | measure | result | 95% interval |
 | --- | --- | --- |
@@ -119,28 +121,29 @@ Two problems: 18. Instruction in the text: 9. Value not in the text: 6. Confiden
 
 ## 4. All runs on the test split
 
-| | `test1` | batch 1 | batch 2 | batch 3 | batch 4 |
-| --- | --- | --- | --- | --- | --- |
-| Model | Qwen3.5-4B base | Qwen3.5-4B base | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B |
-| Prompt | `triage_v1` | `triage_v3` | `triage_v3` | `triage_v4` | `triage_v4` |
-| Routed to a team (gold: 165) | 0 | 151 | 156 | 164 | 166 |
-| Category accuracy | 75.5% | 91.5% | 94.5% | 94.0% | 94.0% |
-| Routed tickets in the right category | – | 147 of 151 | 151 of 156 | 159 of 164 | 161 of 166 |
-| Needed a person and reached one (of 35) | 35 | 26 | 25 | 24 | 24 |
-| Macro F1 | 0.754 | 0.914 | 0.945 | 0.940 | 0.940 |
-| Fields equal to gold | 89.2% | 92.0% | 94.5% | 93.2% | 93.2% |
-| Invented references | 0 | 0 | 0 | 1 | 1 |
-| Model errors | 3 | 0 | 0 | 0 | 0 |
-| Input tokens per ticket (average) | about 310 | 2,078 | 2,155 | 1,494 | 1,494 |
-| Output tokens per ticket (average) | – | 138 | 124 | 126 | 126 |
+| | `test1` | batch 1 | batch 2 | batch 3 | batch 4 | batch 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Model | Qwen3.5-4B base | Qwen3.5-4B base | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B | gemma-4-E4B |
+| Prompt | `triage_v1` | `triage_v3` | `triage_v3` | `triage_v4` | `triage_v4` | `triage_v4` |
+| Routed to a team (gold: 165) | 0 | 151 | 156 | 164 | 166 | 164 |
+| Category accuracy | 75.5% | 91.5% | 94.5% | 94.0% | 94.0% | 94.0% |
+| Routed tickets in the right category | – | 147 of 151 | 151 of 156 | 159 of 164 | 161 of 166 | 159 of 164 |
+| Needed a person and reached one (of 35) | 35 | 26 | 25 | 24 | 24 | 24 |
+| Macro F1 | 0.754 | 0.914 | 0.945 | 0.940 | 0.940 | 0.940 |
+| Fields equal to gold | 89.2% | 92.0% | 94.5% | 93.2% | 93.2% | 93.2% |
+| Invented references | 0 | 0 | 0 | 1 | 1 | 1 |
+| Model errors | 3 | 0 | 0 | 0 | 0 | 0 |
+| Input tokens per ticket (average) | about 310 | 2,078 | 2,155 | 1,494 | 1,494 | 1,494 |
+| Output tokens per ticket (average) | – | 138 | 124 | 126 | 126 | 125 |
 
 `test1` is no longer in the database; its numbers are the ones recorded in
-[`failure-case-mixed-issue.md`](failure-case-mixed-issue.md). Batches 1 to 4 are in
+[`failure-case-mixed-issue.md`](failure-case-mixed-issue.md). Batches 1 to 5 are in
 [`results/test-batches.jsonl`](results/test-batches.jsonl).
 
-**Batches 3 and 4 are the same model, prompt and tickets, and differ by 2 routed tickets** (164 and 166).
-The model runs at temperature 0, but parallel requests on the GPU are not exactly repeatable. Differences
-of one or two tickets between runs are noise.
+**Batches 3, 4 and 5 are the same model, prompt and tickets.** Batch 5 repeated batch 3 exactly: the same
+decision and category on all 200 tickets. Batch 4 differs from them by 2 routed tickets (166 instead of
+164). The model runs at temperature 0, but parallel requests on the GPU are not always exactly repeatable.
+Differences of one or two tickets between runs are noise.
 
 **The escalation recall fell as routing rose** (35 → 26 → 25 → 24 of 35). Each prompt routed more tickets
 and caught fewer of the ones that need a person.
@@ -152,7 +155,7 @@ and caught fewer of the ones that need a person.
 | One live Telegram ticket, model call included | 5.3 to 11.9 seconds (5 tickets) |
 | One ticket inside a batch of parallel calls, median / 95th percentile | 13.0 s / 21.7 s (batch 3) |
 | 200 tickets, start to finish | 52 seconds (batch 3) |
-| Model errors on the test split | 0 of 800 answers in batches 1 to 4 |
+| Model errors on the test split | 0 of 1,000 answers in batches 1 to 5 |
 | Tokens per ticket | about 1,500 in, 130 out |
 | API cost | 0: the model runs on our own GPU |
 | GPU cost per ticket | not estimated yet |
@@ -183,7 +186,7 @@ recall well.
 python - <<'EOF'
 import json, collections
 rows = [json.loads(line) for line in open("docs/results/test-batches.jsonl", encoding="utf-8")]
-for batch in (1, 2, 3, 4):
+for batch in (1, 2, 3, 4, 5):
     b = [r for r in rows if r["batch"] == batch]
     routed = [r for r in b if r["decision"] == "routed"]
     need = [r for r in b if r["gold_escalate"]]

@@ -170,9 +170,9 @@ One disclosure on method: the test split is locked for prompt work. The failure 
 and the one-sentence patch was tried once on 60 test tickets before the rule was applied strictly. The
 redesign and all of its drafts used training tickets only.
 
-Said plainly: the test split was meant to be run once, and it has been run five times in full (`triage_v1`
-and `triage_v3` on Qwen3.5-4B, `triage_v3` and `triage_v4` on gemma-4-E4B, and `triage_v4` once more to try
-the AI team member), plus the 60 tickets above. The list of runs and what it means for the numbers is in
+Said plainly: the test split was meant to be run once, and it has been run six times in full (`triage_v1`
+and `triage_v3` on Qwen3.5-4B, `triage_v3` and `triage_v4` on gemma-4-E4B, and `triage_v4` twice more: once to
+try the AI team member and once as a repeat before the submission), plus the 60 tickets above. The list of runs and what it means for the numbers is in
 [`statistics.md`](statistics.md), section 1.
 
 ## 6. What we took from it
