@@ -70,6 +70,12 @@ release, so write it for the people who deploy the app.
 - **Changing `JWT_SECRET` makes saved keys unreadable.** The model then shows *Key missing*; enter the
   key again.
 
+### Telegram bot
+
+- **A QR code for the bot.** Once a bot token is saved, **Admin → Settings → Telegram bot** shows a QR
+  code that opens the bot's chat (`t.me/<bot>`), with *Copy link* and a 1024 px PNG download for posters
+  and receipts. It warns when *Receive messages* is off, since messages sent then do not become tickets.
+
 ## [1.0.0] - 2026-11-14
 
 First packaged release: the app ships as one Docker image, published to GitHub Packages.
