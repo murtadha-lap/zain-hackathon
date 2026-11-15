@@ -179,7 +179,7 @@ The Telegram bot is how customers reach support: there is no customer website or
 
 1. In Telegram, open **@BotFather**, send `/newbot` and copy the token.
 2. In **Admin → Settings → Telegram bot**, paste the token and press **Save & connect**. The backend checks it with Telegram, stores it in the database and never returns it (only the last 4 characters).
-3. Each private text message to the bot becomes a `telegram` ticket owned by a Telegram contact created for that chat (role `customer`, shown as *Telegram contact*; it cannot sign in). It is auto-triaged, checked and routed or escalated like any ticket, and the customer gets the ticket number. Messages sent while that customer has an open Telegram ticket are added to it as follow-ups; after it is resolved, the next message opens a new ticket.
+3. Each private text message to the bot becomes a `telegram` ticket owned by a Telegram contact created for that chat (role `customer`, shown as *Telegram contact*; it cannot sign in). It is auto-triaged, checked and routed or escalated like any ticket, and the customer gets the ticket number. Every message opens its own ticket, also while an earlier ticket of the same chat is still open, so each problem gets its own category, team and reply.
 4. **Approve & send** on a Telegram ticket delivers the reply to the chat. The ticket timeline shows whether delivery worked.
 
 The backend uses long polling, so no public URL or webhook is needed. Telegram allows one polling process per bot, so run a single backend process for a given token. **Receive messages** off stops new tickets; replies to existing Telegram tickets are still delivered while a token is saved.

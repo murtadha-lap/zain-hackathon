@@ -138,7 +138,7 @@ TicketDetail = TicketListItem & {
 }
 ```
 
-Only staff call the API. Customers write to the Telegram bot; their messages become tickets and follow-up messages (`author_type = "customer"`).
+Only staff call the API. Customers write to the Telegram bot; each message becomes its own ticket. (`author_type = "customer"` messages exist only on tickets from before this change, when messages sent while a ticket was open were added to it.)
 
 ```ts
 Batch = {

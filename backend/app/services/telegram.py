@@ -1,8 +1,8 @@
 """Telegram bot channel.
 
-Incoming: private text messages to the bot become `telegram` tickets for a customer account created per
-chat, then go through the normal pipeline (auto-triage -> checks -> route / escalate). A message sent while
-the customer still has an open Telegram ticket is added to that ticket as a follow-up.
+Incoming: each private text message to the bot becomes its own `telegram` ticket for a customer account
+created per chat, then goes through the normal pipeline (auto-triage -> checks -> route / escalate). Messages
+are never merged into an earlier ticket of the same chat: every ticket gets its own category, team and reply.
 
 Outgoing: when staff approve a reply on a Telegram ticket, it is sent to the chat (send_ticket_reply).
 
@@ -24,7 +24,7 @@ from sqlmodel import Session, select
 
 from ..db import new_session
 from ..logging_utils import get_logger, mask_pii
-from ..models import Decision, Message, Setting, TelegramChat, Ticket, User, utcnow
+from ..models import Decision, Setting, TelegramChat, Ticket, User, utcnow
 from ..security import hash_password
 from .pipeline import auto_triage_ticket, ticket_ref
 from .routing import get_settings
@@ -37,11 +37,9 @@ OFFSET_KEY = "telegram_offset"
 POLL_TIMEOUT_S = 25
 MAX_TICKET_TEXT = 4000
 MAX_MESSAGE = 4096  # Telegram's limit per message
-CLOSED_STATUSES = ("resolved", "closed")
 
 WELCOME = "أهلاً بيك بخدمة دعم المحفظة. اكتب مشكلتك بالتفصيل (رقم العملية، المبلغ، التاريخ) وفريق الدعم راح يرد عليك هنا."
 RECEIVED = "استلمنا طلبك، رقم الطلب {ref}. فريق الدعم راح يراجعه ويرد عليك هنا. لا ترسل الرمز السري (PIN) أو رمز التحقق لأي أحد."
-FOLLOW_UP = "وصلت رسالتك وأضفناها للطلب {ref}."
 TEXT_ONLY = "حالياً نستقبل الرسائل النصية فقط. اكتب مشكلتك بالتفصيل رجاءً."
 
 
@@ -152,7 +150,7 @@ def customer_for_chat(session: Session, chat_id: int, sender: dict) -> User:
 
 
 def process_update(session: Session, update: dict) -> Incoming | None:
-    """Turn one Telegram update into a ticket or follow-up. Returns what to answer, or None to ignore."""
+    """Turn one Telegram update into a new ticket. Returns what to answer, or None to ignore."""
     msg = update.get("message")
     if not isinstance(msg, dict):
         return None
@@ -168,19 +166,7 @@ def process_update(session: Session, update: dict) -> Incoming | None:
     text = text[:MAX_TICKET_TEXT]
     user = customer_for_chat(session, chat_id, msg.get("from") or {})
 
-    open_ticket = session.exec(
-        select(Ticket)
-        .where(Ticket.customer_id == user.id, Ticket.channel == "telegram", Ticket.status.not_in(CLOSED_STATUSES))
-        .order_by(Ticket.id.desc())
-    ).first()
-    if open_ticket is not None:
-        session.add(Message(ticket_id=open_ticket.id, author_type="customer", author_id=user.id,
-                            author_name=user.full_name, body_md=text))
-        open_ticket.updated_at = utcnow()
-        session.add(open_ticket)
-        session.commit()
-        return Incoming(chat_id, FOLLOW_UP.format(ref=ticket_ref(open_ticket.id)))
-
+    # every message is a new ticket, also while an earlier ticket of this chat is still open
     sent_at = msg.get("date")
     created_at = datetime.fromtimestamp(sent_at, timezone.utc) if isinstance(sent_at, int) else utcnow()
     t = Ticket(customer_id=user.id, channel="telegram", text=text, status="new", is_synthetic=False, created_at=created_at)

@@ -41,7 +41,7 @@ class FakeBot:
         return True
 
 
-def test_message_becomes_ticket_then_follow_up(db):
+def test_each_message_becomes_its_own_ticket(db):
     with new_session() as s:
         assert tg.process_update(s, update(1, "/start")).reply == tg.WELCOME
         assert tg.process_update(s, update(2, "hi", chat_type="group")) is None
@@ -55,10 +55,14 @@ def test_message_becomes_ticket_then_follow_up(db):
         assert user.role == "customer" and user.full_name == "Ali Hasan" and user.email == "tg555001@telegram.local"
         assert first.chat_id == 555001 and f"ZS-{t.id:06d}" in first.reply
 
-        follow = tg.process_update(s, update(5, "صار يومين"))
-        assert follow.triage_ticket_id is None
-        assert s.exec(select(Message).where(Message.ticket_id == t.id)).one().body_md == "صار يومين"
-        assert len(s.exec(select(Ticket).where(Ticket.customer_id == user.id)).all()) == 1
+        # a second message while the first ticket is still open: a new ticket, not a follow-up on the first
+        second = tg.process_update(s, update(5, "شحنت رصيد ٥ الاف وما نزل بالحساب"))
+        t2 = s.get(Ticket, second.triage_ticket_id)
+        assert t2.id != t.id and t2.customer_id == user.id and t2.text == "شحنت رصيد ٥ الاف وما نزل بالحساب"
+        assert f"ZS-{t2.id:06d}" in second.reply
+        assert s.exec(select(Message).where(Message.ticket_id == t.id)).first() is None
+        assert len(s.exec(select(Ticket).where(Ticket.customer_id == user.id)).all()) == 2
+        assert len(s.exec(select(TelegramChat)).all()) == 1  # still one chat, one customer
 
 
 def test_triaged_and_approved_reply_goes_back_to_chat(client, login, monkeypatch):

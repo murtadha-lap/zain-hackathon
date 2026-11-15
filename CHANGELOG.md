@@ -75,6 +75,10 @@ release, so write it for the people who deploy the app.
 - **A QR code for the bot.** Once a bot token is saved, **Admin → Settings → Telegram bot** shows a QR
   code that opens the bot's chat (`t.me/<bot>`), with *Copy link* and a 1024 px PNG download for posters
   and receipts. It warns when *Receive messages* is off, since messages sent then do not become tickets.
+- **Every Telegram message is a new ticket.** A message sent while the customer still has an open ticket
+  used to be added to that ticket as a follow-up, so a second problem got the first one's category and
+  team. Now each message is triaged, routed and answered on its own, with its own ticket number.
+  Follow-ups already stored on older tickets stay where they are.
 
 ## [1.0.0] - 2026-11-14
 
