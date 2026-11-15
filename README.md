@@ -11,7 +11,7 @@ Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 > - **[Sovereign AI and data security](#sovereign-ai-and-data-security):** the models run on our own GPU, and customer text does not leave the server.
 > - **[MVP result](docs/mvp-result.md)** ([PDF](docs/mvp-result.pdf)): the test result of the system as submitted.
 > - **[What is next](#what-is-next):** the test is finished by people or by an AI agent as the judge, Qwen3.5-4B is trained and tested, everything is compared with Claude Sonnet 5.5.
-> - **[One-page update](docs/mvp-update.md):** what works, what does not work yet, what is next.
+> - **[One-page update](docs/mvp-update.md)** ([PDF](docs/mvp-update.pdf)): what works, what doesn't yet, and what's next.
 > - **[Statistics](docs/statistics.md):** every test result, and how far it can be trusted.
 > - **[Errors and failures](docs/failure-modes.md):** how the system fails and what is still weak.
 
@@ -421,7 +421,7 @@ backend/            FastAPI app: routers, pipeline, checks, confidence, LLM prov
 frontend/           Next.js app: staff workspace, admin console, shared components
 data/               download target for the train and validation splits (git-ignored; the dataset lives on Hugging Face)
 schemas/            ticket.schema.json (dataset row format)
-docs/               mvp-result.md and .pdf (the test result), mvp-update.md (one page: works / not yet / next),
+docs/               mvp-result.md and .pdf (the test result), mvp-update.md and .pdf (one page: works / not yet / next),
                     statistics.md and results/ (every test run),
                     failure-modes.md, failure-case-mixed-issue.md, api-contract.md, vllm.md,
                     prompts/ (the earlier system prompts, kept for the failure case)
