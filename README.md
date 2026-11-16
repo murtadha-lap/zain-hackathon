@@ -4,6 +4,8 @@ Ticket triage for an Iraqi mobile-wallet support team. Customers write to a **Te
 
 Agentic AI Challenge Iraq · Topic 06 — Support Pipeline Automation.
 
+**Author:** Murtadha Mohammed Raheem (solo, no teammate) · [murtadha.m.raheem@gmail.com](mailto:murtadha.m.raheem@gmail.com)
+
 **Dataset:** [murtadha-lap/iraqi-wallet-support-tickets](https://huggingface.co/datasets/murtadha-lap/iraqi-wallet-support-tickets) on Hugging Face: 1,200 synthetic Iraqi-dialect tickets built for this project. The 200 locked test tickets are also in this repository. See [Dataset](#dataset).
 
 > **Status: MVP (15 November 2026).** The full system runs end to end (Telegram → triage → checks → queues → approval → reply). Triage runs on a local **gemma-4-E4B** model served by vLLM, **prompt only: no model has been fine-tuned yet**. Models are tried in the **live order** you set in Admin → Models (model 2 runs only if model 1 fails); see [Models](#models).
